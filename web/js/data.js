@@ -102,7 +102,13 @@ export async function fetchSheet(url, token) {
   if (!res.ok) throw new Error('HTTP ' + res.status);
   let j;
   try { j = await res.json(); } catch { throw new Error('odpowiedź nie jest JSON — czy Odczyt.gs jest wdrożony?'); }
-  if (!j.ok) throw new Error(j.error === 'DENIED' ? 'odmowa dostępu — sprawdź token' : (j.error || 'błąd odczytu'));
+  if (!j.ok) {
+    const err = new Error(j.error === 'DENIED' ? 'złe hasło'
+      : j.error === 'LOCKED' ? 'za dużo błędnych prób — spróbuj za godzinę'
+      : (j.error || 'błąd odczytu'));
+    err.code = j.error;
+    throw err;
+  }
   return j;
 }
 
@@ -111,11 +117,8 @@ export function fromScriptJson(j) {
   return { table: [j.pomiary.headers, ...j.pomiary.rows], profile: j.profil || [] };
 }
 
-export function generateToken() {
-  const a = new Uint8Array(32);
-  crypto.getRandomValues(a);
-  return [...a].map(b => b.toString(16).padStart(2, '0')).join('');
-}
+/** Hasło → token wysyłany do Odczyt.gs. Skrypt trzyma tylko SHA-256 tego tokenu. */
+export const tokenFromPassword = pw => sha256hex('forma:' + String(pw).trim().normalize('NFC'));
 
 export async function sha256hex(s) {
   const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));

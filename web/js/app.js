@@ -7,7 +7,7 @@ import {
 import * as C from './calc.js';
 import { chart } from './charts.js';
 import { demoData } from './demo.js';
-import { parseTables, fetchSheet, fromScriptJson, readXlsx, generateToken, sha256hex } from './data.js';
+import { parseTables, fetchSheet, fromScriptJson, readXlsx, tokenFromPassword, sha256hex } from './data.js';
 import * as S from './store.js';
 
 const APP_VERSION = '0.1.0';
@@ -22,7 +22,7 @@ const st = {
   daily: [],
   active: 'Ja',
   sync: { at: null, error: null, loading: false },
-  ui: { hist: 'all', histDays: 30, range: 30, tokenHash: null, msg: null },
+  ui: { hist: 'all', histDays: 30, range: 30, tokenHash: null, msg: null, pwMsg: null },
 };
 
 const $ = s => document.querySelector(s);
@@ -106,7 +106,13 @@ async function loadData() {
         st.sync = { at: new Date(), error: null, loading: false };
       } catch (e) {
         st.sync.loading = false;
-        st.sync.error = e.message || String(e);
+        if (e.code === 'DENIED') {            // złe lub zmienione hasło: zapytaj ponownie
+          saveSettings({ token: '' });
+          st.ui.pwMsg = 'Złe hasło. Spróbuj jeszcze raz.';
+        } else if (e.code === 'LOCKED') {
+          st.ui.pwMsg = 'Za dużo błędnych prób. Spróbuj za godzinę.';
+          st.sync.error = e.message;
+        } else st.sync.error = e.message || String(e);
       }
     }
   }
@@ -155,14 +161,30 @@ function banners() {
   return out.join('');
 }
 
+function passwordForm(label = 'Odblokuj') {
+  return `<form class="form" data-form="password">
+      <label class="field"><span>Hasło</span><input type="password" name="pw" autocomplete="current-password" required minlength="6" enterkeyhint="go"></label>
+      ${st.ui.pwMsg ? `<p class="msg bad">${esc(st.ui.pwMsg)}</p>` : ''}
+      <button type="submit" class="btn filled">${ICON.check(18)}${label}</button>
+    </form>`;
+}
+
 function setupCard() {
   const s = st.settings;
-  if (s.mode === 'script' && s.sheetUrl && s.token) {
+  if (s.mode === 'script' && !s.token) {
+    return `<section class="card hero center">
+      ${ICON.scale()}
+      <h2 class="h-xl">Wpisz hasło</h2>
+      <p class="muted">Hasło do Twojego arkusza z pomiarami. Wpisujesz je raz — to urządzenie je zapamięta.</p>
+    </section>
+    <section class="card">${passwordForm()}</section>`;
+  }
+  if (s.mode === 'script') {
     return `<section class="card hero center">
       ${ICON.wifiOff(48)}
       <h2 class="h-xl">${st.sync.loading ? 'Pobieranie danych…' : 'Brak danych z arkusza'}</h2>
-      <p class="muted">${st.sync.loading ? 'Łączę się z Apps Script.' : 'Nie udało się pobrać pomiarów. Sprawdź adres wdrożenia i token w Ustawieniach.'}</p>
-      <a class="btn filled" href="#/ustawienia">Przejdź do ustawień</a>
+      <p class="muted">${st.sync.loading ? 'Łączę się z arkuszem.' : 'Nie udało się pobrać pomiarów (' + esc(st.sync.error || 'brak odpowiedzi') + ').'}</p>
+      ${st.sync.loading ? '' : `<button type="button" class="btn filled" data-act="refresh">${ICON.sync(18)}Spróbuj ponownie</button>`}
     </section>`;
   }
   return `<section class="card hero center">
@@ -554,17 +576,24 @@ function scrUstawienia() {
     </select></label></div>`;
   } else if (s.mode === 'script') {
     body += `<div class="form">
-      <p class="muted fs13">Odczyt przez plik <span class="mono">Odczyt.gs</span> w projekcie Apps Script, który już zapisuje pomiary z ESP32. Instrukcja: README.md.</p>
-      ${s.sheetUrl && s.token ? '' : `<p class="muted fs13">Masz link konfiguracyjny z komputera? Wklej go w całości w pole poniżej — adres i token uzupełnią się same.</p>`}
-      <label class="field"><span>Adres wdrożenia (…/exec) lub link konfiguracyjny</span><input type="url" data-set="sheetUrl" value="${esc(s.sheetUrl)}" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"></label>
-      <label class="field"><span>Token odczytu</span><input type="password" data-set="token" value="${esc(s.token)}" autocomplete="off" spellcheck="false"></label>
-      <div class="btnrow">
-        <button type="button" class="btn outline" data-act="gentoken">${ICON.plus(18)}Nowy token</button>
-        ${s.token ? `<button type="button" class="btn outline" data-act="showhash">Pokaż skrót</button>` : ''}
-        <button type="button" class="btn filled" data-act="test">${ICON.sync(18)}Połącz</button>
-        ${s.sheetUrl && s.token ? `<button type="button" class="btn outline" data-act="setuplink">${ICON.copy()}Link na inne urządzenie</button>` : ''}
-      </div>
-      ${st.ui.tokenHash ? `<div class="hashbox"><div class="fs13">Wklej ten skrót do <span class="mono">READ_TOKEN_HASH</span> w Odczyt.gs (sam token zostaje tylko w tej aplikacji):</div><code>${st.ui.tokenHash}</code><button type="button" class="text-btn" data-act="copyhash">${ICON.copy()}Kopiuj</button></div>` : ''}
+      <p class="muted fs13">${s.token
+        ? `Połączono z arkuszem${st.sync.at ? ' · ostatnio ' + hm(st.sync.at) : ''}. Hasło jest zapamiętane na tym urządzeniu.`
+        : 'Wpisz hasło do arkusza. To urządzenie je zapamięta.'}</p>
+    </div>
+    ${s.token ? `<div class="form"><div class="btnrow">
+        <button type="button" class="btn filled" data-act="refresh">${ICON.sync(18)}Odśwież teraz</button>
+        <button type="button" class="btn outline" data-act="forget">Zapomnij hasło na tym urządzeniu</button>
+      </div></div>` : passwordForm('Zapisz hasło')}
+    <div class="form">
+      <details class="fs13"><summary class="muted">Zaawansowane</summary>
+        <label class="field"><span>Adres wdrożenia (…/exec)</span><input type="url" data-set="sheetUrl" value="${esc(s.sheetUrl)}" autocomplete="off"></label>
+        <form data-form="newpw">
+          <label class="field"><span>Nowe hasło (zmiana wymaga wdrożenia Odczyt.gs)</span><input type="password" name="pw" autocomplete="new-password" required minlength="6"></label>
+          <button type="submit" class="btn outline">Pokaż skrót nowego hasła</button>
+        </form>
+        ${s.token ? `<button type="button" class="text-btn" data-act="showhash">Pokaż skrót obecnego hasła</button>` : ''}
+        ${st.ui.tokenHash ? `<div class="hashbox"><div class="fs13">Wklej ten skrót do <span class="mono">READ_TOKEN_HASH</span> w Odczyt.gs i wdróż nową wersję (samo hasło nie opuszcza urządzenia):</div><code>${st.ui.tokenHash}</code><button type="button" class="text-btn" data-act="copyhash">${ICON.copy()}Kopiuj</button></div>` : ''}
+      </details>
       <label class="field"><span>Odświeżanie</span><select data-set="refreshMin">${[5, 15, 60].map(v => `<option value="${v}"${Number(s.refreshMin) === v ? ' selected' : ''}>co ${v} min</option>`).join('')}</select></label>
     </div>`;
   } else {
@@ -636,32 +665,17 @@ const ACTIONS = {
     else { fromCache(); prepare(); render(); if (el.dataset.v === 'script') loadData(); }
   },
   refresh: () => loadData(),
-  gentoken: async () => {
-    const token = generateToken();
-    saveSettings({ token });
-    st.ui.tokenHash = await sha256hex(token);
-    st.ui.msg = { ok: true, text: 'Nowy token zapisany w aplikacji. Wklej skrót do Odczyt.gs i wdróż nową wersję skryptu.' };
-    render();
+  forget: () => {
+    saveSettings({ token: '' });
+    S.clearCache();
+    st.raw = null; st.ui.tokenHash = null; st.ui.msg = null; st.ui.pwMsg = null;
+    st.sync = { at: null, error: null, loading: false };
+    prepare(); render();
   },
   showhash: async () => { st.ui.tokenHash = await sha256hex(st.settings.token.trim()); render(); },
   copyhash: async () => {
     try { await navigator.clipboard.writeText(st.ui.tokenHash); st.ui.msg = { ok: true, text: 'Skopiowano skrót.' }; }
     catch { st.ui.msg = { ok: false, text: 'Nie udało się skopiować — zaznacz skrót ręcznie.' }; }
-    render();
-  },
-  test: async () => {
-    const s = st.settings;
-    if (!/^https:\/\/script\.google(usercontent)?\.com\//.test(s.sheetUrl.trim())) { st.ui.msg = { ok: false, text: 'Adres powinien zaczynać się od https://script.google.com/…' }; return render(); }
-    if (!/^[0-9a-f]{64}$/.test(s.token.trim())) { st.ui.msg = { ok: false, text: 'Token musi mieć 64 znaki szesnastkowe — użyj „Nowy token”.' }; return render(); }
-    await loadData();
-    st.ui.msg = st.sync.error ? { ok: false, text: 'Błąd: ' + st.sync.error } : { ok: true, text: `Połączono · ${st.ms.length} pomiarów.` };
-    render();
-  },
-  setuplink: async () => {
-    const s = st.settings;
-    const link = location.origin + location.pathname + '#/polacz?u=' + encodeURIComponent(s.sheetUrl) + '&t=' + s.token;
-    try { await navigator.clipboard.writeText(link); st.ui.msg = { ok: true, text: 'Skopiowano link. Otwórz go na telefonie — zawiera token, więc nie udostępniaj go innym.' }; }
-    catch { st.ui.msg = { ok: false, text: 'Nie udało się skopiować linku.' }; }
     render();
   },
   assign: el => openAssign(el.dataset.id),
@@ -719,10 +733,6 @@ document.addEventListener('change', async e => {
   let v = el.value;
   if (['goalKg', 'startKg', 'heightCm', 'refreshMin'].includes(key)) v = v === '' ? null : Number(String(v).replace(',', '.'));
   if (key === 'sheetUrl' || key === 'token') v = String(v).trim();
-  if (key === 'sheetUrl' && /polacz\?/.test(v)) {
-    if (applySetupLink(v)) return loadData();
-    return render();
-  }
   saveSettings({ [key]: v });
   if (key === 'scenario') return loadData();
   if (key === 'refreshMin') schedule();
@@ -751,43 +761,36 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
 
-/** Link konfiguracyjny: #/polacz?u=<adres …/exec>&t=<token>. Fragment po # nie trafia do żadnego serwera.
- *  Odczyt jest celowo tolerancyjny: komunikatory potrafią zamienić & na &amp; albo odkodować %2F. */
-function parseSetupLink(text) {
-  let s = String(text || '');
-  try { s = decodeURIComponent(s); } catch { /* zostaw jak jest */ }
-  const i = s.indexOf('polacz?');
-  if (i < 0) return null;
-  const rest = s.slice(i);
-  const u = (rest.match(/https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec/) || [])[0];
-  const t = (rest.match(/[?&;]t=([0-9a-f]{64})(?![0-9a-f])/) || [])[1];
-  return { u, t };
-}
-
-/** Zwraca true, gdy zapisano nowe ustawienia. */
-function applySetupLink(text) {
-  const r = parseSetupLink(text);
-  if (!r) return false;
-  if (!r.u || !r.t) {
-    st.ui.msg = { ok: false, text: 'Link konfiguracyjny jest niepełny — skopiuj go jeszcze raz w całości.' };
-    return false;
+// ---------- Hasło ----------
+document.addEventListener('submit', async e => {
+  const nf = e.target.closest('form[data-form="newpw"]');
+  if (nf) {                     // nowe hasło: zapisz tu i pokaż skrót do Odczyt.gs, bez odpytywania arkusza
+    e.preventDefault();
+    const pw = nf.elements.pw.value;
+    if (pw.trim().length < 6) { st.ui.msg = { ok: false, text: 'Hasło ma co najmniej 6 znaków.' }; return render(); }
+    const token = await tokenFromPassword(pw);
+    saveSettings({ mode: 'script', token });
+    st.ui.tokenHash = await sha256hex(token);
+    st.ui.msg = { ok: true, text: 'Hasło zapisane na tym urządzeniu. Wklej skrót do Odczyt.gs i wdróż nową wersję.' };
+    return render();
   }
-  saveSettings({ mode: 'script', sheetUrl: r.u, token: r.t });
-  st.raw = null; st.ui.tokenHash = null;
-  st.ui.msg = { ok: true, text: 'Połączono z arkuszem z linku konfiguracyjnego.' };
-  return true;
+  const f = e.target.closest('form[data-form="password"]');
+  if (!f) return;
+  e.preventDefault();
+  const pw = f.elements.pw.value;
+  if (pw.trim().length < 6) { st.ui.pwMsg = 'Hasło ma co najmniej 6 znaków.'; return render(); }
+  saveSettings({ mode: 'script', sheetUrl: st.settings.sheetUrl || S.SHEET_URL, token: await tokenFromPassword(pw) });
+  st.ui.pwMsg = null; st.ui.tokenHash = null; st.ui.msg = null;
+  st.sync = { at: null, error: null, loading: false };
+  await loadData();
+});
+
+// Stare linki konfiguracyjne (#/polacz?…) tylko czyścimy z paska adresu — teraz wystarcza hasło.
+function dropSetupHash() {
+  if (/^#\/?polacz\?/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search + '#/pulpit');
 }
+window.addEventListener('hashchange', () => { dropSetupHash(); render(); });
 
-/** Link otwarty z zewnątrz: przy starcie albo gdy aplikacja była już otwarta (wtedy zmienia się tylko #). */
-function applySetupHash() {
-  if (!/^#\/?polacz\?/.test(location.hash)) return false;
-  const ok = applySetupLink(location.hash);
-  history.replaceState(null, '', location.pathname + location.search + '#/pulpit');
-  return ok;
-}
-
-window.addEventListener('hashchange', () => { if (applySetupHash()) loadData(); else render(); });
-
-applySetupHash();
+dropSetupHash();
 schedule();
 loadData();

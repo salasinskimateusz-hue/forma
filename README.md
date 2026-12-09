@@ -22,14 +22,17 @@ Potem otwórz http://localhost:8080/.
 
 ### Podłączenie arkusza przez Apps Script
 
-1. W aplikacji: Ustawienia › Źródło danych › **Apps Script** › **Nowy token** › **Kopiuj** (kopiuje skrót SHA-256, nie sam token).
-2. W projekcie Apps Script, który już zapisuje pomiary z ESP32, dodaj plik `Odczyt.gs` z folderu `apps-script/`
-   i wklej skrót w `READ_TOKEN_HASH`. `Code.gs` zostaje bez zmian.
+Adres wdrożenia jest wpisany w `web/js/store.js` (`SHEET_URL`). Bez hasła skrypt zwraca tylko „odmowa”.
+
+1. Na każdym urządzeniu: otwórz aplikację i wpisz hasło raz — urządzenie je zapamięta.
+2. Zmiana hasła: Ustawienia › Zaawansowane › **Nowe hasło** › **Pokaż skrót nowego hasła**.
+   Wklej skrót w `READ_TOKEN_HASH` w `Odczyt.gs` (projekt Apps Script obok `Kod.gs`, który zostaje bez zmian).
 3. Wdróż › Zarządzaj wdrożeniami › edytuj obecne wdrożenie › Wersja: **Nowa wersja** › Wdróż.
    Adres `…/exec` się nie zmienia, więc ESP32 dalej zapisuje bez zmian.
-4. Wklej adres `…/exec` w aplikacji i kliknij **Połącz**.
 
-Token odczytu pozwala tylko czytać arkusz. Token zapisu ESP32 jest osobny i nie jest potrzebny w aplikacji.
+Aplikacja wysyła `SHA-256('forma:' + hasło)`, a skrypt trzyma tylko skrót tej wartości. Po 30 błędnych
+próbach w ciągu godziny odczyt jest blokowany na godzinę. Hasło pozwala tylko czytać arkusz; zapis z ESP32
+ma osobny token.
 
 ## Co aplikacja liczy
 
@@ -52,14 +55,14 @@ web/
   js/calc.js                                obliczenia (średnie, tempo, stagnacja, prognoza, BMI, BMR, model Xiaomi)
   js/data.js                                Apps Script, import .xlsx, mapowanie kolumn arkusza
   js/charts.js, demo.js, store.js, icons.js, util.js
-apps-script/Odczyt.gs                       punkt odczytu arkusza (GET z tokenem)
+apps-script/Odczyt.gs                       punkt odczytu arkusza (GET z hasłem)
 serve.ps1                                   lokalny serwer
 ```
 
 ## Na telefon
 
 Folder `web/` jest publikowany na GitHub Pages przez `.github/workflows/pages.yml` przy każdym `git push`
-na gałąź `main`. Repozytorium zawiera wyłącznie kod — dane, cel i token zostają w przeglądarce telefonu.
+na gałąź `main`. Repozytorium zawiera wyłącznie kod — dane, cel i hasło (jako skrót) zostają w przeglądarce telefonu.
 Na telefonie: otwórz adres strony w Chrome › ⋮ › „Zainstaluj aplikację”.
 
 ## Dalej: natywny Android (Flutter)
