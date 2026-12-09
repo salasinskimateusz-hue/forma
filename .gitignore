@@ -1,0 +1,9 @@
+# Prywatne dane i notatki — nigdy do repozytorium
+*.md
+!README.md
+*.xlsx
+*.csv
+web/_test*
+
+# Lokalne narzędzia
+.claude/

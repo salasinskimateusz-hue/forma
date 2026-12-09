@@ -1,0 +1,68 @@
+# FORMA — aplikacja do pomiarów z wagi Xiaomi S400
+
+Wersja webowa (PWA) zbudowana według mockupu „Waga S400 – mockup aplikacji Android”.
+Działa w przeglądarce i instaluje się na Androidzie jak zwykła aplikacja (Chrome › ⋮ › „Zainstaluj aplikację”).
+Nie wymaga budowania ani zależności: czysty HTML, CSS i JavaScript (moduły ES).
+
+## Uruchomienie na komputerze
+
+```powershell
+pwsh -File serve.ps1
+```
+
+Potem otwórz http://localhost:8080/.
+
+## Źródła danych (Ustawienia › Źródło danych)
+
+| Tryb | Co robi |
+|---|---|
+| **Demo** | Dane przykładowe z mockupu, liczone od dzisiejszej daty. Scenariusze: normalny, pomiar częściowy, bramka offline, brak danych. |
+| **Plik .xlsx** | Wczytuje plik pobrany z arkusza (Plik › Pobierz › Microsoft Excel). Plik jest czytany tylko w przeglądarce. |
+| **Apps Script** | Pobiera arkusz na żywo przez `apps-script/Odczyt.gs`, odświeża co 5/15/60 min i przy powrocie do aplikacji. |
+
+### Podłączenie arkusza przez Apps Script
+
+1. W aplikacji: Ustawienia › Źródło danych › **Apps Script** › **Nowy token** › **Kopiuj** (kopiuje skrót SHA-256, nie sam token).
+2. W projekcie Apps Script, który już zapisuje pomiary z ESP32, dodaj plik `Odczyt.gs` z folderu `apps-script/`
+   i wklej skrót w `READ_TOKEN_HASH`. `Code.gs` zostaje bez zmian.
+3. Wdróż › Zarządzaj wdrożeniami › edytuj obecne wdrożenie › Wersja: **Nowa wersja** › Wdróż.
+   Adres `…/exec` się nie zmienia, więc ESP32 dalej zapisuje bez zmian.
+4. Wklej adres `…/exec` w aplikacji i kliknij **Połącz**.
+
+Token odczytu pozwala tylko czytać arkusz. Token zapisu ESP32 jest osobny i nie jest potrzebny w aplikacji.
+
+## Co aplikacja liczy
+
+- Seria dzienna: najwcześniejszy poprawny pomiar dnia (ważenie poranne). Pomiary „niepełny pomiar”, „profil unknown” i wykluczone nie wchodzą do średnich.
+- Średnie 7 i 30 dni (z porównaniem do poprzedniego okresu), średnia krocząca na wykresach (7 dni; dla zakresu „Rok” 30 dni).
+- Tempo z regresji liniowej (kg/tydz.), prognoza dojścia do celu, wykrywanie stagnacji (średnia 7-dniowa w przedziale < 0,2 kg przez co najmniej 10 dni).
+- Skład ciała: wartości z arkusza; gdy ich brak, aplikacja liczy je tym samym modelem co arkusz
+  (Bodymiscale 2026.10.5, tryb Xiaomi Home S400), z wynikiem identycznym jak formuły w arkuszu.
+- BMI, masa beztłuszczowa, woda w litrach, spoczynkowy wydatek energii (Mifflin–St Jeor). Wzrost, data urodzenia i płeć pochodzą z zakładki „Profil”.
+
+Cel (masa docelowa, start) ustawiasz w aplikacji; zapisuje się lokalnie na urządzeniu.
+
+## Struktura
+
+```
+web/
+  index.html, manifest.webmanifest, sw.js   powłoka PWA (działa offline)
+  css/app.css                               kolory i wymiary z mockupu, tryb jasny/ciemny
+  js/app.js                                 stan, routing, ekrany: Pulpit, Historia, Trendy, Skład, Bramka, Ustawienia
+  js/calc.js                                obliczenia (średnie, tempo, stagnacja, prognoza, BMI, BMR, model Xiaomi)
+  js/data.js                                Apps Script, import .xlsx, mapowanie kolumn arkusza
+  js/charts.js, demo.js, store.js, icons.js, util.js
+apps-script/Odczyt.gs                       punkt odczytu arkusza (GET z tokenem)
+serve.ps1                                   lokalny serwer
+```
+
+## Na telefon
+
+Folder `web/` jest publikowany na GitHub Pages przez `.github/workflows/pages.yml` przy każdym `git push`
+na gałąź `main`. Repozytorium zawiera wyłącznie kod — dane, cel i token zostają w przeglądarce telefonu.
+Na telefonie: otwórz adres strony w Chrome › ⋮ › „Zainstaluj aplikację”.
+
+## Dalej: natywny Android (Flutter)
+
+Natywna aplikacja ma sens, gdy dojdą źródła dostępne tylko z Androida, np. Health Connect (trening, sen, kroki).
+Logika z `js/calc.js` i format odpowiedzi `Odczyt.gs` przenoszą się 1:1 do Darta. Potrzebne: Flutter SDK i Android Studio.

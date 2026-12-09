@@ -1,0 +1,735 @@
+// FORMA — aplikacja: stan, routing (#/ekran), ekrany według mockupu „Waga S400”.
+import { ICON } from './icons.js';
+import {
+  DAY, esc, fmt, fmtSigned, fmtInt, hm, relDay, shortDate, longDate, numDate, numDateShort,
+  startOfDay, daysBetween, duration, ago, isoDate, parseDate, DOW, MON,
+} from './util.js';
+import * as C from './calc.js';
+import { chart } from './charts.js';
+import { demoData } from './demo.js';
+import { parseTables, fetchSheet, fromScriptJson, readXlsx, generateToken, sha256hex } from './data.js';
+import * as S from './store.js';
+
+const APP_VERSION = '0.1.0';
+const LB = 2.20462;
+const DEMO_GOAL = { goalKg: 80, startKg: 98 };
+
+const st = {
+  settings: S.loadSettings(),
+  overrides: S.loadOverrides(),
+  raw: null,
+  ms: [],
+  daily: [],
+  active: 'Ja',
+  sync: { at: null, error: null, loading: false },
+  ui: { hist: 'all', histDays: 30, range: 30, tokenHash: null, msg: null },
+};
+
+const $ = s => document.querySelector(s);
+const route = () => (location.hash.replace(/^#\/?/, '') || 'pulpit').split('?')[0];
+
+// ---------- Jednostki ----------
+const f = () => (st.settings.unit === 'lb' ? LB : 1);
+const W = (kg, d = 1) => fmt(kg == null ? null : kg * f(), d);
+const WS = (kg, d = 1) => fmtSigned(kg == null ? null : kg * f(), d);
+const U = () => st.settings.unit;
+
+// ---------- Dane ----------
+function goal() {
+  const s = st.settings;
+  if (s.mode === 'demo') {
+    const d = new Date(); const start = new Date(d.getFullYear(), 8, 1);
+    if (start > d) start.setFullYear(d.getFullYear() - 1);
+    return { goalKg: DEMO_GOAL.goalKg, startKg: DEMO_GOAL.startKg, startDate: start };
+  }
+  const first = [...st.daily][0];
+  return {
+    goalKg: s.goalKg,
+    startKg: s.startKg ?? first?.kg ?? null,
+    startDate: parseDate(s.startDate) ?? first?.date ?? null,
+  };
+}
+
+function bodyProfile() {
+  const p = st.raw?.profile || {};
+  const s = st.settings;
+  return {
+    heightCm: p.heightCm ?? s.heightCm ?? null,
+    birthDate: p.birthDate ?? parseDate(s.birthDate),
+    sex: p.sex ?? (s.sex || null),
+    fromSheet: { height: p.heightCm != null, birth: p.birthDate != null, sex: p.sex != null },
+  };
+}
+
+function prepare() {
+  const raw = st.raw || { measurements: [], profiles: [{ name: st.settings.profileName }], profile: {}, device: null };
+  st.active = raw.profiles?.[0]?.name || 'Ja';
+  st.ms = raw.measurements.map(m => {
+    const o = st.overrides[m.id];
+    const excluded = o === '__excluded';
+    const profile = o && !excluded ? o : m.profile;
+    const mm = { ...m, profile, excluded, assigned: !!o };
+    mm.mine = profile === st.active && !excluded;
+    mm.valid = mm.mine && mm.kg != null && !mm.incomplete;
+    mm.flags = C.flagsOf(mm, st.active);
+    return mm;
+  }).sort((a, b) => b.ts - a.ts);
+  st.daily = C.daily(st.ms);
+}
+
+function fromCache() {
+  const c = S.loadCache();
+  if (!c || c.mode !== st.settings.mode) return false;
+  st.raw = parseTables(c.table, c.profile, st.settings);
+  st.sync.at = new Date(c.fetchedAt);
+  st.sync.fileName = c.fileName || null;
+  return true;
+}
+
+async function loadData() {
+  const s = st.settings;
+  st.sync.error = null;
+  if (s.mode === 'demo') {
+    st.raw = demoData(s.scenario);
+    st.sync = { at: new Date(), error: null, loading: false };
+  } else if (s.mode === 'file') {
+    if (!fromCache()) st.raw = null;
+  } else {
+    if (!st.raw) fromCache();
+    if (s.sheetUrl && s.token) {
+      st.sync.loading = true;
+      prepare(); render();
+      try {
+        const { table, profile } = fromScriptJson(await fetchSheet(s.sheetUrl, s.token));
+        S.saveCache({ mode: 'script', table, profile, fetchedAt: Date.now() });
+        st.raw = parseTables(table, profile, s);
+        st.sync = { at: new Date(), error: null, loading: false };
+      } catch (e) {
+        st.sync.loading = false;
+        st.sync.error = e.message || String(e);
+      }
+    }
+  }
+  prepare();
+  render();
+}
+
+const configured = () => {
+  const s = st.settings;
+  return s.mode === 'demo' || (s.mode === 'script' && s.sheetUrl && s.token) || (s.mode === 'file' && st.raw);
+};
+
+// ---------- Wspólne elementy ----------
+const settingsBtn = () => `<a class="icon-btn" href="#/ustawienia" aria-label="Ustawienia">${ICON.settings()}</a>`;
+
+function syncChip() {
+  const s = st.settings, dev = st.raw?.device;
+  let label;
+  if (s.mode === 'demo') {
+    label = !dev ? 'Demo' : !dev.online ? 'ESP32 offline' : dev.syncAt ? 'ESP32 · ' + hm(dev.syncAt) : 'ESP32 · brak danych';
+  } else if (s.mode === 'file') {
+    label = st.raw ? 'Plik · ' + numDateShort(st.sync.at) : 'Brak danych';
+  } else if (!s.sheetUrl || !s.token) label = 'Arkusz · niepodłączony';
+  else if (st.sync.loading) label = 'Odświeżanie…';
+  else if (st.sync.error) label = 'Arkusz · błąd';
+  else label = 'Arkusz · ' + (st.sync.at ? hm(st.sync.at) : '—');
+  return `<a class="sync-chip" href="#/bramka">${ICON.sync()}${esc(label)}</a>`;
+}
+
+function banners() {
+  const out = [];
+  const s = st.settings, dev = st.raw?.device, now = new Date();
+  if (s.mode === 'demo') {
+    out.push(`<div class="banner outline">${ICON.info(20)}<div>Tryb demonstracyjny — przykładowe dane z mockupu. <a class="link" href="#/ustawienia">Podłącz arkusz</a></div></div>`);
+  }
+  if (dev && !dev.online) {
+    out.push(`<div class="banner err">${ICON.wifiOff()}<div><strong>ESP32 offline od ${duration(now - dev.heartbeatAt)}.</strong> Dane do ${hm(dev.syncAt)} — dzisiejsze ważenie dotrze po połączeniu. <a class="link-u" href="#/bramka">Szczegóły</a></div></div>`);
+  }
+  if (s.mode === 'script' && st.sync.error && s.sheetUrl && s.token) {
+    out.push(`<div class="banner err">${ICON.wifiOff()}<div><strong>Nie udało się odświeżyć danych</strong> (${esc(st.sync.error)}).${st.raw ? ' Pokazuję zapisane dane z ' + relDay(st.sync.at).toLowerCase() + ', ' + hm(st.sync.at) + '.' : ''}</div></div>`);
+  }
+  const last = st.ms.find(m => m.valid);
+  if (s.mode !== 'demo' && last && now - last.ts > 2 * DAY) {
+    out.push(`<div class="banner soft">${ICON.info(20)}<div>Brak nowych pomiarów od ${daysBetween(last.ts, now)} dni. <a class="link-u" href="#/bramka">Sprawdź bramkę ESP32</a></div></div>`);
+  }
+  return out.join('');
+}
+
+function setupCard() {
+  const s = st.settings;
+  return `<section class="card hero center">
+    ${ICON.scale()}
+    <h2 class="h-xl">Podłącz dane</h2>
+    <p class="muted">${s.mode === 'file'
+      ? 'Wczytaj plik .xlsx pobrany z arkusza (Plik › Pobierz › Microsoft Excel).'
+      : 'Wklej adres wdrożenia Apps Script i token odczytu. Instrukcja jest w pliku README.md projektu.'}</p>
+    <a class="btn filled" href="#/ustawienia">Przejdź do ustawień</a>
+  </section>`;
+}
+
+function emptyState() {
+  return `<section class="card hero center">
+      ${ICON.scale()}
+      <h2 class="h-xl">Brak pomiarów</h2>
+      <p class="muted">Stań na wadze S400 boso. Pomiar pojawi się tu, gdy ESP32 zapisze go w arkuszu (zwykle do minuty).</p>
+      <a class="btn filled" href="#/bramka">Sprawdź bramkę ESP32</a>
+    </section>
+    <section class="card">
+      <h2 class="h-card">Co musi działać</h2>
+      <ol class="olist muted">
+        <li>Waga S400 w zasięgu Bluetooth bramki</li>
+        <li>ESP32 online i połączony z Wi-Fi</li>
+        <li>Arkusz Google podłączony w Ustawieniach</li>
+      </ol>
+    </section>`;
+}
+
+function seg(items, act, current, label) {
+  return `<div class="seg" role="group" aria-label="${esc(label)}" style="grid-template-columns:repeat(${items.length},minmax(0,1fr))">${items.map(([v, l]) =>
+    `<button type="button" data-act="${act}" data-v="${v}" aria-pressed="${String(v) === String(current)}">${String(v) === String(current) ? ICON.check(16) : ''}${esc(l)}</button>`).join('')}</div>`;
+}
+
+// ---------- Pulpit (wariant A) ----------
+function scrPulpit() {
+  const now = new Date();
+  const header = `<h1 class="title">Waga</h1>${syncChip()}${settingsBtn()}`;
+  let body = banners();
+  if (!configured()) return { header, body: body + setupCard() };
+
+  const mine = st.ms.filter(m => m.valid);
+  const last = mine[0];
+  if (!last) return { header, body: body + emptyState() + goalCard(null, now) };
+
+  const lastDay = startOfDay(last.ts);
+  const prev = [...st.daily].reverse().find(d => d.date < lastDay);
+  const delta = prev ? last.kg - prev.kg : null;
+  const deltaLbl = prev ? (daysBetween(prev.date, lastDay) === 1 ? 'vs wczoraj' : 'vs ' + shortDate(prev.date)) : '';
+  const partial = last.z50 == null;
+  const lastFull = mine.find(m => m.z50 != null);
+  const arrow = delta == null ? '' : delta < -0.05 ? ICON.down() : delta > 0.05 ? ICON.up() : ICON.flat();
+
+  body += `<section class="card hero">
+    <div class="muted fs14">Ostatni pomiar</div>
+    <div class="big-num"><span class="n57">${W(last.kg)}</span><span class="unit22">${U()}</span></div>
+    <div class="muted fs14">${relDay(last.ts, now)}, ${hm(last.ts)} · profil ${esc(st.active)}${partial ? ' · tylko masa' : ''}</div>
+    <div class="chips">
+      ${delta != null ? `<span class="chip tonal">${arrow}${WS(delta)} ${U()} ${deltaLbl}</span>` : `<span class="chip tonal">pierwszy pomiar</span>`}
+      ${partial ? '<span class="chip outline">bez BIA</span>' : ''}
+    </div>
+    ${partial ? `<p class="note">Pomiar częściowy: brak impedancji (skarpetki, suche stopy?).${lastFull ? ' Skład ciała z ' + shortDate(lastFull.ts) + '.' : ''}</p>` : ''}
+  </section>`;
+
+  const a7 = C.windowMean(st.daily, now, 7), p7 = C.windowMean(st.daily, now, 7, 7);
+  const a30 = C.windowMean(st.daily, now, 30), p30 = C.windowMean(st.daily, now, 30, 30);
+  const avgCard = (lbl, a, p, n) => `<section class="card">
+      <div class="muted fs13">${lbl}</div>
+      <div class="fs24">${W(a)} <span class="muted fs14">${U()}</span></div>
+      <div class="muted fs12">${a != null && p != null ? WS(a - p) + ' vs poprz. ' + n + ' dni' : 'za mało danych do porównania'}</div>
+    </section>`;
+  body += `<div class="grid2">${avgCard('Średnia 7 dni', a7, p7, 7)}${avgCard('Średnia 30 dni', a30, p30, 30)}</div>`;
+
+  const today = startOfDay(now).getTime();
+  const startT = today - 29 * DAY;
+  const ma7 = C.rollingMean(st.daily, 7);
+  const idx = st.daily.map((_, i) => i).filter(i => st.daily[i].date.getTime() >= startT);
+  const stag = C.stagnation(st.daily);
+  if (idx.length >= 2) {
+    const stagFrom = stag ? Math.max(stag.since.getTime(), startT) : null;
+    body += `<section class="card">
+      <div class="row-between"><h2 class="h-card">Trend 30 dni</h2><a class="link" href="#/trendy">Więcej</a></div>
+      ${chart({
+        w: 326, h: 96, pad: { l: 6, r: 6, t: 6, b: 6 }, axis: false, dot: 4, maW: 2.5,
+        start: startT, end: today,
+        points: idx.map(i => ({ t: st.daily[i].date.getTime(), v: st.daily[i].kg * f() })),
+        ma: idx.map(i => ({ t: st.daily[i].date.getTime(), v: ma7[i] * f() })),
+        stagFrom,
+        aria: `Masa z 30 dni: od ${W(st.daily[idx[0]].kg)} do ${W(st.daily[idx[idx.length - 1]].kg)} ${U()}${stag ? ', ostatnie ' + stag.days + ' dni płasko' : ''}`,
+      })}
+      <div class="axis-row"><span>${shortDate(new Date(startT))}</span><span>${stag ? 'stagnacja ' + stag.days + ' dni' : ''}</span><span>dziś</span></div>
+    </section>`;
+  }
+  body += goalCard(last, now, stag);
+  return { header, body };
+}
+
+function goalCard(last, now, stag) {
+  const g = goal();
+  if (g.goalKg == null) {
+    return `<section class="card"><div class="row-between"><h2 class="h-card">Cel</h2></div>
+      <p class="muted fs14">Ustaw masę docelową, a policzę postęp i prognozę. <a class="link" href="#/ustawienia">Ustaw cel</a></p></section>`;
+  }
+  const cur = last?.kg ?? null;
+  const pct = cur != null && g.startKg != null && g.startKg !== g.goalKg
+    ? Math.max(0, Math.min(1, (g.startKg - cur) / (g.startKg - g.goalKg))) : null;
+  const tempo = C.slopePerWeek(st.daily, now, 30);
+  const fc = C.forecast(cur, g.goalKg, tempo, now);
+  const left = cur != null ? cur - g.goalKg : null;
+  return `<section class="card">
+    <div class="row-between baseline"><h2 class="h-card">Cel ${W(g.goalKg)} ${U()}</h2><span class="muted fs14">${pct == null ? '—' : Math.round(pct * 100) + '%'}</span></div>
+    <div class="progress"><div style="width:${pct == null ? 0 : (pct * 100).toFixed(1)}%"></div></div>
+    <div class="fs14">${cur == null ? 'Postęp policzę od pierwszego pomiaru.' : left <= 0 ? 'Cel osiągnięty.' : `Zostało ${W(left)} ${U()}${g.startKg != null ? ' · start ' + W(g.startKg) + ' ' + U() + (g.startDate ? ' (' + shortDate(g.startDate) + ')' : '') : ''}`}</div>
+    ${fc ? `<div class="muted fs14">Prognoza: <strong class="on">ok. ${longDate(fc)}</strong> przy tempie ${WS(tempo)} ${U()}/tydz. (z 30 dni)</div>` : (cur != null && left > 0 ? `<div class="muted fs14">Prognoza: ${tempo == null ? 'za mało pomiarów z 30 dni.' : 'brak spadku w ostatnich 30 dniach.'}</div>` : '')}
+    ${fc && stag ? `<div class="muted fs12 mt6">Ostatnie ${stag.days} dni bez spadku — data może się przesunąć.</div>` : ''}
+  </section>`;
+}
+
+// ---------- Historia ----------
+function scrHistoria() {
+  const now = new Date();
+  const header = `<h1 class="title">Historia</h1>${settingsBtn()}`;
+  if (!configured()) return { header, body: banners() + setupCard() };
+  const flagged = st.ms.filter(m => m.flags.length).length;
+  const filt = st.ui.hist;
+  const chips = [['all', 'Wszystkie'], ['full', 'Pełne'], ['flag', `Z flagami (${flagged})`]].map(([v, l]) =>
+    `<button type="button" class="fchip" data-act="hist" data-v="${v}" aria-pressed="${filt === v}">${filt === v ? ICON.check() : ''}${l}</button>`).join('');
+  const minT = startOfDay(now).getTime() - (st.ui.histDays - 1) * DAY;
+  let list = st.ms.filter(m => filt === 'all' || (filt === 'full' ? m.flags.length === 0 : m.flags.length > 0));
+  const older = list.some(m => m.ts.getTime() < minT);
+  list = list.filter(m => m.ts.getTime() >= minT);
+
+  const groups = [];
+  for (const m of list) {
+    const k = startOfDay(m.ts).getTime();
+    if (!groups.length || groups[groups.length - 1].k !== k) groups.push({ k, items: [] });
+    groups[groups.length - 1].items.push(m);
+  }
+  const dayLbl = d => {
+    const n = daysBetween(d, now);
+    const base = DOW[d.getDay()].toLowerCase() + ' ' + shortDate(d);
+    return n === 0 ? 'Dziś · ' + base : n === 1 ? 'Wczoraj · ' + base : DOW[d.getDay()] + ' ' + shortDate(d) + (d.getFullYear() !== now.getFullYear() ? ' ' + d.getFullYear() : '');
+  };
+  const prevDaily = m => [...st.daily].reverse().find(d => d.date < startOfDay(m.ts));
+
+  let body = `<div class="fchips">${chips}</div>
+    <p class="hint">Pomiary „niepełny pomiar” i „profil unknown” nie wchodzą do średnich ani prognozy.</p>`;
+  if (!groups.length) body += `<p class="muted pad16">${st.ms.length ? 'Brak pomiarów dla tego filtra w wybranym okresie.' : 'Brak pomiarów.'}</p>`;
+  for (const g of groups) {
+    body += `<h2 class="day-h">${dayLbl(new Date(g.k))}</h2><ul class="hlist">`;
+    for (const m of g.items) {
+      const p = m.valid ? prevDaily(m) : null;
+      const delta = p ? WS(m.kg - p.kg) : '';
+      body += `<li>
+        <div class="htime">${hm(m.ts)}</div>
+        <div class="hmain">
+          <div class="hrow"><span class="hkg${m.valid ? '' : ' dim'}">${m.kg == null ? '—' : W(m.kg)} <span class="hunit">${U()}</span></span><span class="muted fs13">${delta}</span></div>
+          ${m.flags.length ? `<div class="flags">${m.flags.map(x => `<span class="flag">${esc(x)}</span>`).join('')}</div>` : ''}
+        </div>
+        ${(m.profile === 'unknown' || m.assigned) && m.kg != null ? `<button type="button" class="text-btn" data-act="assign" data-id="${esc(m.id)}">${m.assigned ? 'Zmień' : 'Przypisz'}</button>` : ''}
+      </li>`;
+    }
+    body += '</ul>';
+  }
+  if (older) body += `<div class="pad16"><button type="button" class="btn outline wide" data-act="more">Pokaż starsze (+30 dni)</button></div>`;
+  return { header, body, flush: true };
+}
+
+// ---------- Trendy ----------
+function scrTrendy() {
+  const now = new Date();
+  const header = `<h1 class="title">Trendy</h1>${settingsBtn()}`;
+  if (!configured()) return { header, body: banners() + setupCard() };
+  const r = st.ui.range;
+  const segHtml = seg([[7, '7 dni'], [30, '30 dni'], [90, '90 dni'], [365, 'Rok']], 'range', r, 'Zakres');
+  const maW = r === 365 ? 30 : 7;
+  const maLabel = maW === 30 ? 'średnia 30-dniowa' : 'średnia 7-dniowa';
+  const today = startOfDay(now).getTime();
+  const startT = today - (r - 1) * DAY;
+  const maAll = C.rollingMean(st.daily, maW);
+  const idx = st.daily.map((_, i) => i).filter(i => st.daily[i].date.getTime() >= startT);
+  if (idx.length < 2) {
+    return { header, body: segHtml + `<section class="card center"><p class="muted">Za mało pomiarów w tym zakresie, żeby narysować trend (potrzebne co najmniej 2 dni).</p></section>` };
+  }
+  const pts = idx.map(i => ({ t: st.daily[i].date.getTime(), v: st.daily[i].kg * f() }));
+  const ma = idx.map(i => ({ t: st.daily[i].date.getTime(), v: maAll[i] * f() }));
+  const change = (maAll[idx[idx.length - 1]] - maAll[idx[0]]);
+  const tempo = C.slopePerWeek(st.daily, now, r);
+  const kgs = idx.map(i => st.daily[i].kg);
+  const stag = C.stagnation(st.daily);
+  const lbl = d => r === 365 ? MON[d.getMonth()] + ' ' + d.getFullYear() : shortDate(d);
+  let body = segHtml;
+  body += `<div class="row-between end">
+      <div><div class="muted fs13">${maLabel} · ${relDay(st.daily[idx[idx.length - 1]].date, now).toLowerCase()}</div><div class="fs32">${W(maAll[idx[idx.length - 1]])} <span class="muted fs16">${U()}</span></div></div>
+      <div class="right"><div class="muted fs13">zmiana w okresie</div><div class="fs20 w500">${WS(change)} ${U()}</div></div>
+    </div>
+    <div>
+      ${chart({
+        start: startT, end: today, points: pts, ma, dot: r > 100 ? 3 : 5,
+        stagFrom: stag ? Math.max(stag.since.getTime(), startT) : null,
+        xLabels: [{ text: lbl(new Date(startT)), pos: 'start' }, { text: lbl(new Date(startT + Math.floor((r - 1) / 2) * DAY)), pos: 'middle' }, { text: 'dziś', pos: 'end' }],
+        aria: `Wykres masy, zakres ${r} dni, ${maLabel}`,
+      })}
+      <div class="legend">
+        <span><svg width="10" height="10" aria-hidden="true"><circle cx="5" cy="5" r="3" class="lg-dot"></circle></svg>pomiar</span>
+        <span><svg width="18" height="10" aria-hidden="true"><path d="M1 5h16" class="lg-ma"></path></svg>${maLabel}</span>
+        <span><svg width="14" height="10" aria-hidden="true"><rect width="14" height="10" rx="2" class="lg-stag"></rect></svg>stagnacja</span>
+      </div>
+    </div>`;
+  if (stag) {
+    body += `<section class="card outline flex12">${ICON.pulse()}
+      <div><h2 class="h-card">Stagnacja od ${stag.days} dni</h2>
+      <p class="muted fs13 mt4">Średnia 7-dniowa zmieniła się o mniej niż ${fmt(stag.threshold)} kg (próg wykrywania: ${stag.minDays} dni). Wahania wody mogą maskować spadek.</p></div>
+    </section>`;
+  }
+  body += `<div class="grid3">
+    <div class="stat"><div class="muted fs12">Tempo</div><div class="w500">${tempo == null ? '—' : WS(tempo) + ` <span class="muted fs12">${U()}/tydz.</span>`}</div></div>
+    <div class="stat"><div class="muted fs12">Min</div><div class="w500">${W(Math.min(...kgs))} <span class="muted fs12">${U()}</span></div></div>
+    <div class="stat"><div class="muted fs12">Max</div><div class="w500">${W(Math.max(...kgs))} <span class="muted fs12">${U()}</span></div></div>
+  </div>`;
+  return { header, body };
+}
+
+// ---------- Skład ciała ----------
+function scrSklad() {
+  const now = new Date();
+  const header = `<h1 class="title">Skład ciała</h1>${settingsBtn()}`;
+  if (!configured()) return { header, body: banners() + setupCard() };
+  let body = `<div class="warn-box">${ICON.info()}
+    <div class="fs13"><strong class="warn-title">Estymacja, nie pomiar medyczny</strong><span class="muted">Tłuszcz i mięśnie są wyliczane z impedancji. Różnice wobec DEXA mogą sięgać kilku punktów procentowych — patrz na trend, nie na pojedynczą wartość.</span></div>
+  </div>`;
+  const full = st.ms.find(m => m.mine && !m.incomplete && m.z50 != null);
+  if (!full) {
+    return { header, body: body + `<section class="card center"><p class="muted">Brak pełnego pomiaru z impedancją. Stań na wadze boso, na suchych elektrodach, do końca pomiaru.</p></section>` };
+  }
+  const isToday = daysBetween(full.ts, now) === 0;
+  body += `<section class="card">
+    <div class="row-between baseline"><h2 class="h-card fs14">Zmierzone przez wagę</h2><span class="muted fs12">${relDay(full.ts, now).toLowerCase()} ${hm(full.ts)} · pełny pomiar</span></div>
+    <dl class="kv mono-v">
+      <div><dt>Masa</dt><dd>${W(full.kg)} ${U()}</dd></div>
+      <div><dt>Impedancja 50 kHz</dt><dd>${fmt(full.z50)} Ω</dd></div>
+      <div><dt>Impedancja 250 kHz</dt><dd>${full.z250 == null ? '—' : fmt(full.z250) + ' Ω'}</dd></div>
+      <div><dt>Tętno</dt><dd>${full.bpm == null ? '—' : fmtInt(full.bpm) + ' bpm'}</dd></div>
+    </dl>
+  </section>`;
+
+  const target = full.ts.getTime() - 30 * DAY;
+  const past = st.ms.filter(m => m.mine && m.z50 != null && Math.abs(m.ts - target) <= 5 * DAY)
+    .sort((a, b) => Math.abs(a.ts - target) - Math.abs(b.ts - target))[0];
+  const est = [];
+  const band = (label, value, val, err, lo, hi, note) => {
+    if (val == null) return est.push({ label, value: '—', pt: null, note: 'wymaga obu impedancji' });
+    est.push({ label, value, pt: ((val - lo) / (hi - lo) * 100), bl: ((val - err - lo) / (hi - lo) * 100), bw: (2 * err / (hi - lo) * 100), note });
+  };
+  const fatKg = full.fatPct != null ? full.fatPct / 100 * full.kg : null;
+  band('Tkanka tłuszczowa', full.fatPct != null ? `${fmt(full.fatPct)} % (${W(fatKg)} ${U()})` : '—', full.fatPct, 4, 10, 45,
+    `±4 pp${past?.fatPct != null ? ' · 30 dni temu ' + fmt(past.fatPct) + ' %' : ''}`);
+  band('Masa mięśniowa', full.muscleKg != null ? `${W(full.muscleKg)} ${U()}` : '—', full.muscleKg, 3, full.muscleKg - 12.5, full.muscleKg + 12.5,
+    `±3 kg${past?.muscleKg != null ? ' · 30 dni temu ' + W(past.muscleKg) + ' ' + U() : ''}`);
+  band('Woda', full.waterPct != null ? `${fmt(full.waterPct)} %` : '—', full.waterPct, 3, 40, 65,
+    `±3 pp${past?.waterPct != null ? ' · 30 dni temu ' + fmt(past.waterPct) + ' %' : ''}`);
+  body += `<section class="card dashed">
+    <div class="row-between baseline"><h2 class="h-card fs14">Szacunki</h2><span class="muted fs12">pasek = przedział niepewności</span></div>
+    ${est.map(e => `<div class="est">
+      <div class="row-between baseline"><span class="muted fs14">${e.label}</span><span class="fs18">${e.value === '—' ? '—' : '≈ ' + e.value}</span></div>
+      ${e.pt == null ? '' : `<div class="band"><div class="band-r" style="left:${Math.max(0, e.bl).toFixed(1)}%;width:${e.bw.toFixed(1)}%"></div><div class="band-pt" style="left:${Math.max(0, Math.min(100, e.pt)).toFixed(1)}%"></div></div>`}
+      <div class="muted fs12">${e.note}</div>
+    </div>`).join('')}
+  </section>`;
+
+  const bp = bodyProfile();
+  const age = C.ageAt(bp.birthDate, full.ts);
+  const b = C.bmi(full.kg, bp.heightCm);
+  const ffm = fatKg != null ? full.kg - fatKg : null;
+  const waterL = full.waterPct != null ? full.waterPct / 100 * full.kg : null;
+  const kcal = C.bmr(full.kg, bp.heightCm, age, bp.sex);
+  const missing = [!bp.heightCm && 'wzrost', age == null && 'datę urodzenia', !bp.sex && 'płeć'].filter(Boolean);
+  body += `<section class="card">
+    <div class="row-between baseline"><h2 class="h-card fs14">Wyliczone w aplikacji</h2><span class="muted fs12">z tego samego pomiaru</span></div>
+    <dl class="kv">
+      <div><dt>BMI</dt><dd>${fmt(b)}</dd></div>
+      <div><dt>Masa beztłuszczowa</dt><dd>${ffm == null ? '—' : W(ffm) + ' ' + U()}</dd></div>
+      <div><dt>Woda w organizmie</dt><dd>${waterL == null ? '—' : fmt(waterL) + ' l'}</dd></div>
+      <div><dt>Spoczynkowy wydatek energii</dt><dd>${kcal == null ? '—' : '≈ ' + fmtInt(Math.round(kcal / 10) * 10) + ' kcal/dobę'}</dd></div>
+    </dl>
+    ${missing.length ? `<p class="muted fs12 mt6">Uzupełnij ${missing.join(', ')} w <a class="link" href="#/ustawienia">Ustawieniach</a>, by policzyć wszystkie wskaźniki.</p>` : '<p class="muted fs12 mt6">Wydatek energii: wzór Mifflina–St Jeora.</p>'}
+  </section>`;
+
+  const method = st.raw?.profile?.method;
+  body += `<section class="mono-note">
+    <div>Algorytm: ${esc(method || 'model Xiaomi Home S400')}${full.estSource === 'app' ? ' (przeliczone w aplikacji)' : ''}</div>
+    <div>Wejście: masa, Z50, Z250, wzrost ${bp.heightCm ? fmtInt(bp.heightCm) + ' cm' : '—'}, wiek i płeć z profilu ${esc(st.active)}</div>
+    <div>Pomiar: ${numDate(full.ts)} ${hm(full.ts)}${isToday ? '' : ' · ' + relDay(full.ts, now).toLowerCase()}</div>
+  </section>`;
+  return { header, body };
+}
+
+// ---------- Bramka ESP32 ----------
+function scrBramka() {
+  const now = new Date();
+  const s = st.settings;
+  const dev = st.raw?.device;
+  const header = `<h1 class="title">Bramka ESP32</h1>${settingsBtn()}`;
+  let body = '';
+  const lastAny = st.ms[0];
+  const lastFull = st.ms.find(m => m.z50 != null);
+
+  if (dev) {
+    const on = dev.online;
+    body += `<section class="status ${on ? 'ok' : 'bad'}">${on ? ICON.okCircle() : ICON.wifiOff(32)}
+      <div><div class="fs22">${on ? 'Online' : 'Offline od ' + duration(now - dev.heartbeatAt)}</div>
+      <div class="fs14 o90">${on ? 'Heartbeat ' + ago(now - dev.heartbeatAt) + ' · działa ' + duration(dev.uptimeMs) : 'Ostatni heartbeat ' + relDay(dev.heartbeatAt, now).toLowerCase() + ' ' + hm(dev.heartbeatAt)}</div></div>
+    </section>`;
+    const n = dev.rssi >= -60 ? 3 : dev.rssi >= -70 ? 2 : 1;
+    body += `<dl class="card kv tall">
+      <div><dt>Synchronizacja z arkuszem</dt><dd>${dev.syncAt ? relDay(dev.syncAt, now).toLowerCase() + ' ' + hm(dev.syncAt) : '—'}</dd></div>
+      <div><dt>Ostatni odczyt BLE z wagi</dt><dd>${dev.bleAt ? relDay(dev.bleAt, now).toLowerCase() + ' ' + hm(dev.bleAt) : '—'}</dd></div>
+      <div><dt>Kolejka niewysłanych</dt><dd>${esc(dev.queue)}</dd></div>
+      <div><dt>Firmware</dt><dd>${esc(dev.firmware)}</dd></div>
+      <div><dt>Wi-Fi RSSI</dt><dd class="rssi"><svg width="22" height="16" viewBox="0 0 22 16" aria-hidden="true">${[[0, 11, 5], [6, 7, 9], [12, 3.5, 12.5], [18, 0, 16]].map(([x, y, h], i) => `<rect x="${x}" y="${y}" width="4" height="${h}" rx="1" class="${i < n ? 'bar-on' : 'bar-off'}"></rect>`).join('')}</svg>${fmtSigned(dev.rssi, 0).replace('+', '')} dBm · ${esc(dev.rssiNote)}</dd></div>
+    </dl>`;
+    if (!on) body += checkList(['Zasilanie USB bramki (dioda na płytce).', `Zasięg Wi-Fi — ostatni odczyt ${fmtSigned(dev.rssi, 0)} dBm był słaby.`, 'Pomiary z wagi bramka buforuje i wyśle po połączeniu.']);
+    body += `<section><h2 class="sec-h">Ostatnie błędy</h2><ul class="errlist">${dev.errors.map(e =>
+      `<li><span class="mono muted">${numDateShort(e.t)} ${hm(e.t)}</span><span><strong class="w500">${esc(e.code)}</strong> — ${esc(e.msg)}</span></li>`).join('')}</ul></section>`;
+    return { header, body };
+  }
+
+  // Tryb arkusza / pliku: firmware nie raportuje jeszcze heartbeatu, więc pokazujemy to, co widać w danych.
+  const stale = lastAny && now - lastAny.ts > 36 * 3600000;
+  body += `<section class="status neutral">${ICON.help()}
+    <div><div class="fs22">Stan bramki nieznany</div>
+    <div class="fs14 o90">Firmware zapisuje tylko pomiary — bez heartbeatu i stanu kolejki.</div></div>
+  </section>`;
+  body += `<dl class="card kv tall">
+    <div><dt>Ostatni zapis w arkuszu</dt><dd>${lastAny ? relDay(lastAny.ts, now).toLowerCase() + ' ' + hm(lastAny.ts) : '—'}</dd></div>
+    <div><dt>Ostatni pełny pomiar (BIA)</dt><dd>${lastFull ? relDay(lastFull.ts, now).toLowerCase() + ' ' + hm(lastFull.ts) : '—'}</dd></div>
+    <div><dt>Pomiary w arkuszu</dt><dd>${st.ms.length}</dd></div>
+    <div><dt>${s.mode === 'file' ? 'Plik wczytany' : 'Odczyt arkusza'}</dt><dd>${st.sync.at ? relDay(st.sync.at, now).toLowerCase() + ' ' + hm(st.sync.at) : '—'}${st.sync.error ? ' · błąd' : ''}</dd></div>
+    <div><dt>Źródło</dt><dd>${s.mode === 'file' ? 'plik .xlsx' + (st.sync.fileName ? ' · ' + esc(st.sync.fileName) : '') : 'Apps Script'}</dd></div>
+  </dl>`;
+  if (s.mode === 'script' && s.sheetUrl && s.token) {
+    body += `<button type="button" class="btn filled" data-act="refresh" ${st.sync.loading ? 'disabled' : ''}>${ICON.sync(18)}${st.sync.loading ? 'Odświeżanie…' : 'Odśwież teraz'}</button>`;
+  }
+  if (stale || !lastAny) body += checkList(['Zasilanie USB bramki ESP32.', 'Waga i płytka w zasięgu domowego Wi-Fi 2,4 GHz.', 'Ważenie boso, do zakończenia pomiaru na wyświetlaczu.']);
+  body += `<p class="muted fs12">Heartbeat, kolejka i siła sygnału pojawią się tu, gdy bramka zacznie je raportować (np. osobna zakładka „Bramka” w arkuszu).</p>`;
+  return { header, body };
+}
+
+const checkList = items => `<section class="card outline"><h2 class="h-card fs14">Co sprawdzić</h2><ol class="olist muted fs13">${items.map(i => `<li>${i}</li>`).join('')}</ol></section>`;
+
+// ---------- Ustawienia ----------
+function scrUstawienia() {
+  const s = st.settings;
+  const header = `<a class="icon-btn" href="#/pulpit" aria-label="Wróć">${ICON.back()}</a><h1 class="title">Ustawienia</h1>`;
+  const bp = bodyProfile();
+  const unknown = st.ms.filter(m => m.profile === 'unknown' && !m.excluded).length;
+  const profiles = st.raw?.profiles || [{ name: s.profileName }];
+  const g = goal();
+  let body = `<h2 class="sec-h">Profile użytkowników</h2><ul class="plist">
+    ${profiles.map((p, i) => `<li><span class="avatar${i ? ' alt' : ''}">${esc(p.name[0] || '?')}</span>
+      <span class="grow"><span class="fs16">${esc(p.name)}${i === 0 ? ' <span class="muted fs12 w500">· aktywny</span>' : ''}</span><span class="block muted fs14">${p.heightCm ? fmtInt(p.heightCm) + ' cm' : 'wzrost —'}${i === 0 ? (g.goalKg != null ? ' · cel ' + W(g.goalKg) + ' ' + U() : ' · bez celu') : ''}${i === 0 && st.raw?.profile?.weightProfile ? ' · profil wagi ' + st.raw.profile.weightProfile : ''}</span></span>
+    </li>`).join('')}
+  </ul>
+  <p class="note mx16">Pomiar trafia do profilu, którego numer zgadza się z ID pomiaru z wagi. Inne dostają „unknown”${unknown ? ` — <a class="link-u" href="#/historia">${unknown} do przypisania</a>` : ''}.</p>
+  <div class="divider"></div>`;
+
+  const ro = st.settings.mode === 'demo';
+  body += `<h2 class="sec-h">Cel i ciało · profil ${esc(st.active)}</h2>
+  <div class="form">
+    ${ro ? '<p class="muted fs13">W trybie demo cel jest stały (80 kg, start 98 kg). Własny cel ustawisz po podłączeniu danych.</p>' : ''}
+    <label class="field"><span>Masa docelowa (kg)</span><input type="number" inputmode="decimal" step="0.1" min="30" max="250" data-set="goalKg" value="${s.goalKg ?? ''}" ${ro ? 'disabled' : ''} placeholder="np. 85"></label>
+    <label class="field"><span>Masa na starcie (kg)</span><input type="number" inputmode="decimal" step="0.1" min="30" max="250" data-set="startKg" value="${s.startKg ?? ''}" ${ro ? 'disabled' : ''} placeholder="${g.startKg != null && !ro ? 'pierwszy pomiar: ' + fmt(g.startKg) : ''}"></label>
+    <label class="field"><span>Data startu</span><input type="date" data-set="startDate" value="${esc(s.startDate)}" ${ro ? 'disabled' : ''}></label>
+    ${field('Wzrost (cm)', bp.fromSheet.height, bp.heightCm != null ? fmtInt(bp.heightCm) + ' cm' : '', `<input type="number" inputmode="numeric" min="100" max="230" data-set="heightCm" value="${s.heightCm ?? ''}">`)}
+    ${field('Data urodzenia', bp.fromSheet.birth, bp.birthDate ? numDate(bp.birthDate) : '',`<input type="date" data-set="birthDate" value="${esc(s.birthDate)}">`)}
+    ${field('Płeć', bp.fromSheet.sex, bp.sex === 'f' ? 'kobieta' : 'mężczyzna', `<select data-set="sex"><option value="">—</option><option value="m"${s.sex === 'm' ? ' selected' : ''}>mężczyzna</option><option value="f"${s.sex === 'f' ? ' selected' : ''}>kobieta</option></select>`)}
+  </div>
+  <div class="divider"></div>
+  <h2 class="sec-h">Aplikacja</h2>
+  <div class="setrow"><span class="fs16">Jednostki</span>${seg([['kg', 'kg'], ['lb', 'lb']], 'unit', s.unit, 'Jednostki')}</div>
+  <div class="setrow"><span class="fs16">Motyw</span>${seg([['system', 'System'], ['light', 'Jasny'], ['dark', 'Ciemny']], 'theme', s.theme, 'Motyw')}</div>
+  <div class="divider"></div>
+  <h2 class="sec-h">Źródło danych</h2>
+  <div class="pad16">${seg([['demo', 'Demo'], ['script', 'Apps Script'], ['file', 'Plik .xlsx']], 'mode', s.mode, 'Źródło danych')}</div>`;
+
+  if (s.mode === 'demo') {
+    body += `<div class="form"><label class="field"><span>Scenariusz demo</span><select data-set="scenario">
+      ${[['normal', 'Normalny'], ['partial', 'Pomiar częściowy (bez BIA)'], ['offline', 'Bramka ESP32 offline'], ['empty', 'Brak danych']].map(([v, l]) => `<option value="${v}"${s.scenario === v ? ' selected' : ''}>${l}</option>`).join('')}
+    </select></label></div>`;
+  } else if (s.mode === 'script') {
+    body += `<div class="form">
+      <p class="muted fs13">Odczyt przez plik <span class="mono">Odczyt.gs</span> w projekcie Apps Script, który już zapisuje pomiary z ESP32. Instrukcja: README.md.</p>
+      <label class="field"><span>Adres wdrożenia (…/exec)</span><input type="url" data-set="sheetUrl" value="${esc(s.sheetUrl)}" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"></label>
+      <label class="field"><span>Token odczytu</span><input type="password" data-set="token" value="${esc(s.token)}" autocomplete="off" spellcheck="false"></label>
+      <div class="btnrow">
+        <button type="button" class="btn outline" data-act="gentoken">${ICON.plus(18)}Nowy token</button>
+        ${s.token ? `<button type="button" class="btn outline" data-act="showhash">Pokaż skrót</button>` : ''}
+        <button type="button" class="btn filled" data-act="test">${ICON.sync(18)}Połącz</button>
+      </div>
+      ${st.ui.tokenHash ? `<div class="hashbox"><div class="fs13">Wklej ten skrót do <span class="mono">READ_TOKEN_HASH</span> w Odczyt.gs (sam token zostaje tylko w tej aplikacji):</div><code>${st.ui.tokenHash}</code><button type="button" class="text-btn" data-act="copyhash">${ICON.copy()}Kopiuj</button></div>` : ''}
+      <label class="field"><span>Odświeżanie</span><select data-set="refreshMin">${[5, 15, 60].map(v => `<option value="${v}"${Number(s.refreshMin) === v ? ' selected' : ''}>co ${v} min</option>`).join('')}</select></label>
+    </div>`;
+  } else {
+    body += `<div class="form">
+      <p class="muted fs13">W Arkuszach Google: Plik › Pobierz › Microsoft Excel (.xlsx). Plik jest czytany tylko na tym urządzeniu.</p>
+      <label class="btn filled filebtn">${ICON.upload()}Wczytaj plik .xlsx<input type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" data-act-change="import" hidden></label>
+      ${st.sync.fileName ? `<p class="muted fs13">Wczytano: ${esc(st.sync.fileName)} · ${st.ms.length} pomiarów · ${numDate(st.sync.at)} ${hm(st.sync.at)}</p>` : ''}
+    </div>`;
+  }
+  if (st.ui.msg) body += `<p class="msg ${st.ui.msg.ok ? 'ok' : 'bad'}">${esc(st.ui.msg.text)}</p>`;
+
+  const raw = st.raw?.profile?.raw || [];
+  if (s.mode !== 'demo' && raw.length) {
+    body += `<div class="divider"></div><h2 class="sec-h">Zakładka „Profil” w arkuszu</h2>
+      <dl class="kv mx16">${raw.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v instanceof Date ? numDate(v) : /urodz|birth/i.test(k) && parseDate(v) ? numDate(parseDate(v)) : v)}</dd></div>`).join('')}</dl>`;
+  }
+  body += `<p class="muted fs12 center mt16">FORMA ${APP_VERSION} · dane zostają w przeglądarce na tym urządzeniu</p>`;
+  return { header, body, flush: true };
+}
+
+function field(label, fromSheet, sheetVal, input) {
+  if (fromSheet) return `<div class="field"><span>${label}</span><div class="ro">${esc(sheetVal || 'z arkusza')} <span class="muted fs12">· z arkusza</span></div></div>`;
+  return `<label class="field"><span>${label}</span>${input}</label>`;
+}
+
+// ---------- Render ----------
+const NAV = [['pulpit', 'Pulpit', ICON.home], ['historia', 'Historia', ICON.list], ['trendy', 'Trendy', ICON.trend], ['sklad', 'Skład', ICON.body], ['bramka', 'Bramka', ICON.chip]];
+const SCREENS = { pulpit: scrPulpit, historia: scrHistoria, trendy: scrTrendy, sklad: scrSklad, bramka: scrBramka, ustawienia: scrUstawienia };
+const TITLES = { pulpit: 'Pulpit', historia: 'Historia', trendy: 'Trendy', sklad: 'Skład ciała', bramka: 'Bramka ESP32', ustawienia: 'Ustawienia' };
+
+function applyTheme() {
+  const t = st.settings.theme;
+  const dark = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#111418' : '#F8F9FC');
+}
+
+let lastRoute = null;
+function render() {
+  let r = route();
+  if (!SCREENS[r]) r = 'pulpit';
+  applyTheme();
+  if (!st.raw && st.settings.mode === 'demo') return;
+  const scr = SCREENS[r]();
+  const nav = r === 'ustawienia' ? '' : `<nav class="nav" aria-label="Główna nawigacja">${NAV.map(([k, l, ic]) =>
+    `<a href="#/${k}"${k === r ? ' aria-current="page"' : ''}><span class="ind">${ic()}</span><span class="lbl">${l}</span></a>`).join('')}</nav>`;
+  $('#app').innerHTML = `<header class="top">${scr.header}</header><main class="main${scr.flush ? ' flush' : ''}${nav ? '' : ' no-nav'}">${scr.body}</main>${nav}`;
+  document.title = TITLES[r] + ' · FORMA';
+  if (r !== lastRoute) { window.scrollTo(0, 0); lastRoute = r; }
+}
+
+// ---------- Akcje ----------
+function saveSettings(patch) {
+  Object.assign(st.settings, patch);
+  S.saveSettings(st.settings);
+}
+
+const ACTIONS = {
+  range: el => { st.ui.range = Number(el.dataset.v); render(); },
+  hist: el => { st.ui.hist = el.dataset.v; render(); },
+  more: () => { st.ui.histDays += 30; render(); },
+  unit: el => { saveSettings({ unit: el.dataset.v }); render(); },
+  theme: el => { saveSettings({ theme: el.dataset.v }); render(); },
+  mode: el => {
+    saveSettings({ mode: el.dataset.v });
+    st.raw = null; st.ui.msg = null; st.ui.tokenHash = null;
+    st.sync = { at: null, error: null, loading: false };
+    if (el.dataset.v === 'demo') loadData();
+    else { fromCache(); prepare(); render(); if (el.dataset.v === 'script') loadData(); }
+  },
+  refresh: () => loadData(),
+  gentoken: async () => {
+    const token = generateToken();
+    saveSettings({ token });
+    st.ui.tokenHash = await sha256hex(token);
+    st.ui.msg = { ok: true, text: 'Nowy token zapisany w aplikacji. Wklej skrót do Odczyt.gs i wdróż nową wersję skryptu.' };
+    render();
+  },
+  showhash: async () => { st.ui.tokenHash = await sha256hex(st.settings.token.trim()); render(); },
+  copyhash: async () => {
+    try { await navigator.clipboard.writeText(st.ui.tokenHash); st.ui.msg = { ok: true, text: 'Skopiowano skrót.' }; }
+    catch { st.ui.msg = { ok: false, text: 'Nie udało się skopiować — zaznacz skrót ręcznie.' }; }
+    render();
+  },
+  test: async () => {
+    const s = st.settings;
+    if (!/^https:\/\/script\.google(usercontent)?\.com\//.test(s.sheetUrl.trim())) { st.ui.msg = { ok: false, text: 'Adres powinien zaczynać się od https://script.google.com/…' }; return render(); }
+    if (!/^[0-9a-f]{64}$/.test(s.token.trim())) { st.ui.msg = { ok: false, text: 'Token musi mieć 64 znaki szesnastkowe — użyj „Nowy token”.' }; return render(); }
+    await loadData();
+    st.ui.msg = st.sync.error ? { ok: false, text: 'Błąd: ' + st.sync.error } : { ok: true, text: `Połączono · ${st.ms.length} pomiarów.` };
+    render();
+  },
+  assign: el => openAssign(el.dataset.id),
+};
+
+function openAssign(id) {
+  const m = st.ms.find(x => x.id === id);
+  if (!m) return;
+  const dlg = $('#dlg');
+  const profiles = st.raw.profiles.map(p => p.name);
+  dlg.innerHTML = `<form method="dialog" class="dlg">
+    <h2 class="fs20">Przypisz pomiar</h2>
+    <p class="muted fs14">${relDay(m.ts)} ${hm(m.ts)} · ${W(m.kg)} ${U()}</p>
+    <div class="dlg-opts">
+      ${profiles.map(p => `<button type="button" class="btn outline wide" data-act-dlg="${esc(p)}" data-id="${esc(id)}">${esc(p)}</button>`).join('')}
+      <button type="button" class="btn outline wide" data-act-dlg="__excluded" data-id="${esc(id)}">Wyklucz z obliczeń</button>
+      ${m.assigned ? `<button type="button" class="btn outline wide" data-act-dlg="__reset" data-id="${esc(id)}">Cofnij przypisanie</button>` : ''}
+    </div>
+    <div class="btnrow end"><button class="text-btn" value="cancel">Anuluj</button></div>
+  </form>`;
+  dlg.showModal();
+}
+
+document.addEventListener('click', e => {
+  const d = e.target.closest('[data-act-dlg]');
+  if (d) {
+    const v = d.dataset.actDlg, id = d.dataset.id;
+    if (v === '__reset') delete st.overrides[id]; else st.overrides[id] = v;
+    S.saveOverrides(st.overrides);
+    $('#dlg').close();
+    prepare(); render();
+    return;
+  }
+  const el = e.target.closest('[data-act]');
+  if (el && ACTIONS[el.dataset.act]) { e.preventDefault(); ACTIONS[el.dataset.act](el, e); }
+});
+
+document.addEventListener('change', async e => {
+  const el = e.target;
+  if (el.dataset.actChange === 'import' && el.files?.[0]) {
+    const file = el.files[0];
+    try {
+      const { table, profile } = await readXlsx(file);
+      S.saveCache({ mode: 'file', table, profile, fetchedAt: Date.now(), fileName: file.name });
+      fromCache(); prepare();
+      st.ui.msg = { ok: true, text: `Wczytano ${st.ms.length} pomiarów z pliku ${file.name}.` };
+    } catch (err) {
+      st.ui.msg = { ok: false, text: 'Nie udało się odczytać pliku: ' + (err.message || err) };
+    }
+    render();
+    return;
+  }
+  const key = el.dataset.set;
+  if (!key) return;
+  let v = el.value;
+  if (['goalKg', 'startKg', 'heightCm', 'refreshMin'].includes(key)) v = v === '' ? null : Number(String(v).replace(',', '.'));
+  if (key === 'sheetUrl' || key === 'token') v = String(v).trim();
+  saveSettings({ [key]: v });
+  if (key === 'scenario') return loadData();
+  if (key === 'refreshMin') schedule();
+  if (key === 'token') st.ui.tokenHash = null;
+  if (['heightCm', 'birthDate', 'sex'].includes(key) && st.settings.mode !== 'demo') { if (st.settings.mode === 'file' || !st.sync.loading) fromCache(); }
+  prepare(); render();
+});
+
+// ---------- Odświeżanie ----------
+let timer = null;
+function schedule() {
+  clearInterval(timer);
+  timer = setInterval(() => {
+    if (st.settings.mode === 'script' && document.visibilityState === 'visible') loadData();
+  }, Math.max(1, Number(st.settings.refreshMin) || 15) * 60000);
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  const s = st.settings;
+  if (s.mode === 'script' && (!st.sync.at || Date.now() - st.sync.at > (Number(s.refreshMin) || 15) * 60000)) loadData();
+  else render();
+});
+window.addEventListener('hashchange', render);
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', render);
+
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
+
+schedule();
+loadData();
