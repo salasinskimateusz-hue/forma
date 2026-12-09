@@ -1,101 +1,164 @@
-import {DAY, dayKey, esc, fmt, numDate, shortDate} from './util.js';
+import { DAY, dayKey, esc, fmt, fmtSigned, hm, numDate, shortDate } from './util.js';
+import { calendarDate, volumeCard } from './volume.js';
 
 const metrics = {
-  kg:['Masa','kg'], waist:['Talia','cm'], abdomen:['Brzuch','cm'], hip:['Biodra','cm'],
-  chest:['Klatka','cm'], arm:['Ramię','cm'], thigh:['Udo','cm'], calf:['Łydka','cm'], neck:['Szyja','cm']
+  waist: ['Talia', 'cm'], abdomen: ['Brzuch', 'cm'], hip: ['Biodra', 'cm'],
+  chest: ['Klatka', 'cm'], arm: ['Ramię', 'cm'], thigh: ['Udo', 'cm'],
+  calf: ['Łydka', 'cm'], neck: ['Szyja', 'cm'], kg: ['Masa', 'kg'],
 };
-const palette=['#4285bd','#c66a24','#00887c','#a26db3'];
-function dateOf(s) { return new Date(String(s).slice(0,10)+'T00:00:00'); }
-function option(value,label,current) {
-  return '<option value="'+esc(value)+'"'+(value===current?' selected':'')+'>'+esc(label)+'</option>';
+const note = text => '<p class="trend-note">'+text+'</p>';
+const dateLabel = key => numDate(calendarDate(key));
+function select(label, field, choices, current) {
+  return '<label class="field trend-field">'+label+'<select data-explore="'+field+'">'+
+    choices.map(([key,name]) => '<option value="'+esc(key)+'"'+(key===current?' selected':'')+'>'+esc(name)+'</option>').join('')+
+    '</select></label>';
 }
-export function measures(girths,daily) {
+
+export function measures(girths, daily) {
   const values = new Map();
-  for (const g of girths) values.set(dayKey(dateOf(g.date)),{...g,source:'ręcznie'});
+  for (const g of girths) {
+    const date = calendarDate(g.date);
+    if (!date) continue;
+    const key = dayKey(date);
+    const row = values.get(key) || { date:key };
+    for (const metric of Object.keys(metrics)) if (+g[metric] > 0) row[metric] = +g[metric];
+    if (g.note) row.note = g.note;
+    values.set(key, row);
+  }
   for (const d of daily) {
-    const key=dayKey(d.date);
-    values.set(key,{...values.get(key),date:key,kg:d.kg,source:'S400'});
+    const key = dayKey(d.date);
+    values.set(key, {...values.get(key), date:key, kg:d.kg});
   }
-  return [...values.values()].sort((a,b)=>dateOf(a.date)-dateOf(b.date));
+  return [...values.values()].sort((a,b) => a.date.localeCompare(b.date));
 }
-export function lineSeries(rows,key) {
-  return rows.filter(r=>Number(r[key])>0).map(r=>({t:+dateOf(r.date),v:Number(r[key]),source:key==='kg'?r.source:'taśma'}));
+export function lineSeries(rows, key) {
+  return rows.filter(r => r[key] > 0).map(r => ({ t:+calendarDate(r.date), v:r[key] }));
 }
-const empty = text => '<p class="muted fs13">'+text+'</p>';
-function plot(lines,bars,start,end,unit) {
-  const left=34,right=343,top=14,bottom=116,base=163;
-  const x=t=>left+(right-left)*(t-start)/Math.max(DAY,end-start);
-  const all=lines.flatMap(l=>l.points.map(p=>p.v));
-  const lo=Math.min(...all),hi=Math.max(...all);
-  const low=Number.isFinite(lo)?Math.floor(lo-(hi===lo?1:0)):0;
-  const high=Number.isFinite(hi)?Math.ceil(hi+(hi===lo?1:0)):1;
-  const y=v=>bottom-(v-low)*(bottom-top)/Math.max(.01,high-low);
-  const svg=['<svg class="chart" viewBox="0 0 360 184" role="img" aria-label="'+esc(lines.map(l=>l.name).join(', ')+' · '+unit)+'">'];
-  for (let i=0;i<3 && all.length;i++) {
-    const v=low+(high-low)*i/2;
-    svg.push('<path d="M'+left+' '+y(v)+'H'+right+'" class="c-grid"/><text x="0" y="'+(y(v)+4)+'" class="c-lbl">'+fmt(v,1)+'</text>');
-  }
-  for(const [idx,l] of lines.entries()) {
-    let path='',prev=null;
-    for(const p of l.points) {
-      const px=x(p.t), py=y(p.v);
-      path+=(prev!==null && p.t-prev<=45*DAY?'L':'M')+px.toFixed(2)+' '+py.toFixed(2);
-      svg.push('<circle cx="'+px+'" cy="'+py+'" r="2.8" fill="'+palette[idx]+'"><title>'+esc(l.name+' · '+numDate(new Date(p.t))+' · '+fmt(p.raw??p.v)+' '+l.unit)+'</title></circle>');
-      prev=p.t;
-    }
-    svg.push('<path d="'+path+'" stroke="'+palette[idx]+'" fill="none" stroke-width="1.8"/>');
-  }
-  const peak=Math.max(1,...bars.map(b=>b.sets));
-  for (const b of bars) {
-    const h=b.sets/peak*27;
-    svg.push('<rect x="'+(x(b.t)-1)+'" y="'+(base-h)+'" width="2.5" height="'+h+'" fill="var(--outline)"><title>'+esc(numDate(new Date(b.t))+' · '+b.sets+' serii')+'</title></rect>');
-  }
-  svg.push('<text x="'+left+'" y="181" class="c-lbl">'+numDate(new Date(start))+'</text><text x="'+right+'" text-anchor="end" y="181" class="c-lbl">'+numDate(new Date(end))+'</text></svg>');
-  return svg.join('');
+
+function linesChart(lines, unit, start, end) {
+  const points = lines.flatMap(l => l.points);
+  if (!points.length) return '';
+  const min = Math.min(...points.map(p=>p.v)), max = Math.max(...points.map(p=>p.v));
+  const pad = Math.max(.5, (max-min)*.12);
+  const low = Math.floor(min-pad), high = Math.ceil(max+pad);
+  const left=48, right=345, top=18, bottom=112;
+  const x = t => left+(right-left)*(t-start)/Math.max(1,end-start);
+  const y = v => bottom-(v-low)/(high-low)*(bottom-top);
+  const axis = [low,(low+high)/2,high].map(v=>'<path class="c-grid" d="M'+left+' '+y(v)+'H'+right+
+    '"/><text class="c-lbl" x="'+(left-6)+'" y="'+(y(v)+4)+'" text-anchor="end">'+fmt(v,Number.isInteger(v)?0:1)+'</text>').join('');
+  const marks = lines.map(({points},i)=>{
+    let path='';
+    const dots=points.map((p,j)=>{
+      path+=(j && p.t-points[j-1].t<=45*DAY?'L':'M')+x(p.t).toFixed(2)+' '+y(p.v).toFixed(2);
+      return '<circle cx="'+x(p.t)+'" cy="'+y(p.v)+'" r="3.4"/>';
+    }).join('');
+    return '<g class="measure-line line-'+i+'"><path d="'+path+'" fill="none" stroke-width="2"/>'+dots+'</g>';
+  }).join('');
+  return '<svg class="chart measure-chart" viewBox="0 0 360 142" role="img" aria-label="'+
+    esc(lines.map(l=>l.name).join(' i ')+', '+unit)+'"><text class="c-lbl" x="0" y="12">'+unit+'</text>'+axis+marks+
+    '<text class="c-lbl" x="'+left+'" y="139">'+shortDate(new Date(start))+'</text>'+
+    '<text class="c-lbl" x="'+right+'" y="139" text-anchor="end">'+shortDate(new Date(end))+'</text></svg>';
 }
-export function explore(raw,daily,ms,ui,start,end) {
-  if (!raw.training?.length && !raw.girths?.length) return '';
-  const between=t=>t>=start && t<=end;
-  const rows=measures(raw.girths||[],daily).filter(r=>between(+dateOf(r.date)));
-  const days=(raw.training||[]).filter(d=>between(+dateOf(d.date)));
-  const chosen=ui.series||['kg','waist','abdomen'];
-  const controls=Object.entries(metrics).map(([k,[name]])=>'<button class="chip '+(chosen.includes(k)?'tonal':'outline')+'" data-act="series" data-v="'+k+'" aria-pressed="'+chosen.includes(k)+'">'+name+'</button>').join('');
-  const series=chosen.map(key=>({key,name:metrics[key][0],unit:metrics[key][1],points:lineSeries(rows,key)}));
-  const lines=series.map(l=>({...l,points:l.points.map(p=>({...p,raw:p.v,v:100*(p.v/l.points[0].v-1)}))}));
-  const bars=days.map(d=>({t:+dateOf(d.date),sets:d.sets}));
-  let out='<section class="card"><h2 class="h-card">Ciało na tle treningów</h2><p class="muted fs13">Zmiana w % od pierwszej wartości każdej wybranej serii. Wybierz do czterech miar.</p><div class="chips">'+controls+'</div>';
-  if (rows.length||days.length) {
-    out+=plot(lines,bars,start,end,'%');
-    out+=series.map((l,i)=>{const a=l.points[0],b=l.points.at(-1);return '<p class="fs13"><strong style="color:'+palette[i]+'">● '+l.name+'</strong> · '+(a?shortDate(new Date(a.t))+' '+fmt(a.v)+' → '+shortDate(new Date(b.t))+' '+fmt(b.v)+' '+l.unit+' · '+l.points.length+' pom.':'brak pomiarów')+'</p>';}).join('');
-    out+=empty('Słupki pod liniami pokazują serie w dni treningowe. Przerwy ponad 45 dni pozostają otwarte. Masa pochodzi z historii ręcznej i S400.');
-  } else out+=empty('Brak zapisów w tym okresie.');
-  out+='</section><section class="card"><h2 class="h-card">Trening i siła</h2><p>'+days.length+' dni treningowych · '+days.reduce((a,d)=>a+d.sets,0)+' serii</p>';
-  const names=[...new Set(days.flatMap(d=>Object.keys(d.lifts||{})))].sort((a,b)=>a.localeCompare(b,'pl'));
+
+function waistCard(allRows, start, end, training) {
+  const records = allRows.filter(r=>r.waist>0 && +calendarDate(r.date)<=end);
+  const current = records.at(-1), previous = records.at(-2);
+  if (!current || +calendarDate(current.date)<start) return '';
+  let content = '<h2 class="h-card">Zmiana talii</h2>';
+  if (!previous) return '<section class="trend-panel">'+content+
+    '<p class="trend-value">'+fmt(current.waist)+' cm</p>'+note(dateLabel(current.date)+' · pierwszy pomiar')+'</section>';
+  const days = training.map(d=>({date:calendarDate(d.date),sets:d.sets}));
+  function interval(a,b) {
+    const first = calendarDate(a.date), last = calendarDate(b.date);
+    const sessions = days.filter(d=>d.date && d.date > first && d.date <= last);
+    return 'dni: '+sessions.length+' · serie: '+sessions.reduce((sum,d)=>sum+d.sets,0);
+  }
+  const point = r => '<div><span>'+dateLabel(r.date)+'</span><strong>'+fmt(r.waist)+' <small>cm</small></strong></div>';
+  content += '<div class="waist-pair">'+point(previous)+'<span aria-hidden="true">→</span>'+point(current)+'</div>'+
+    '<p class="waist-delta">Zmiana <b>'+fmtSigned(current.waist-previous.waist)+' cm</b></p>'+
+    note('Treningi między pomiarami · '+interval(previous,current))+
+    (current.note ? note(esc(current.note)) : '');
+  const earlier = records.slice(1,-1).map((b,i) => {
+    if (+calendarDate(b.date)<start) return '';
+    const a=records[i];
+    return '<li><span>'+dateLabel(a.date)+' → '+dateLabel(b.date)+'<small>'+interval(a,b)+
+      '</small></span><strong>'+fmtSigned(b.waist-a.waist)+' cm</strong></li>';
+  }).reverse().join('');
+  if (earlier) content += '<details data-keep="waist"><summary>Wcześniejsze zmiany talii</summary><ul class="metric-list">'+earlier+'</ul></details>';
+  return '<section class="trend-panel">'+content+'</section>';
+}
+
+export function compositionRows(m, muscleLabel = fmt(m.muscleKg)+' kg') {
+  const fields = [['Tkanka tłuszczowa',m.fatPct,fmt(m.fatPct)+'%'],['Masa mięśniowa',m.muscleKg,muscleLabel],
+    ['Woda w organizmie',m.waterPct,fmt(m.waterPct)+'%']];
+  return '<dl class="composition-rows">'+fields.map(([name,v,text])=>
+    '<div><dt>'+name+'</dt><dd>'+(v==null?'—':text)+'</dd></div>').join('')+'</dl>';
+}
+
+function compositionCard(ms, start, end, ui) {
+  const history=ms.filter(m=>m.valid && +m.ts>=start && +m.ts<=end &&
+    [m.fatPct,m.muscleKg,m.waterPct].some(v=>v!=null)).sort((a,b)=>b.ts-a.ts);
+  if (!history.length) return '';
+  const current = history.find(m=>String(+m.ts)===ui.reading) || history[0];
+  const stamp = m => numDate(m.ts)+' · '+hm(m.ts);
+  return '<section class="trend-panel"><h2 class="h-card">Skład ciała</h2>'+note(stamp(current)+' · szacunki z S400')+
+    compositionRows(current)+(history.length>1 ? '<details data-keep="composition"><summary>Inne pomiary</summary>'+
+      select('Data i godzina','reading',history.map(m=>[String(+m.ts),stamp(m)]),String(+current.ts))+'</details>' : '')+'</section>';
+}
+
+function bodyHistory(rows, ui, start, end) {
+  const keys=Object.keys(metrics).filter(k=>rows.some(r=>r[k]>0));
+  if (!keys.some(k=>k!=='kg')) return '';
+  const primary=keys.includes(ui.measure)?ui.measure:keys[0];
+  const second=keys.includes(ui.compare) && ui.compare!==primary ? ui.compare : '';
+  const choices=keys.map(k=>[k,metrics[k][0]]);
+  const series=[primary,second].filter(Boolean).map(k=>({name:metrics[k][0], unit:metrics[k][1], points:lineSeries(rows,k)}));
+  const relative=!!second && series[0].unit!==series[1].unit;
+  const display=relative ? series.map(l=>({...l,points:l.points.map(p=>({...p,v:(p.v/l.points[0].v-1)*100}))})) : series;
+  const unit=relative?'%':series[0].unit;
+  const visibleRows=rows.filter(r=>r[primary]>0 || (second && r[second]>0)).reverse();
+  const latest=rows.filter(r=>r[primary]>0).at(-1);
+  const value = (r,k) => r[k]>0 ? fmt(r[k])+' '+metrics[k][1] : '—';
+  return '<section class="trend-panel"><h2 class="h-card">Historia obwodów</h2>'+
+    select('Pomiar','measure',choices,primary)+
+    note('Ostatni pomiar · '+dateLabel(latest.date)+' · '+value(latest,primary))+
+    (second || series[0].points.length>1 ? linesChart(display,unit,start,end) : note('Jeden pomiar w tym zakresie. Wybierz dłuższy okres, aby zobaczyć przebieg.'))+
+    (second?'<div class="measure-legend"><span>'+series[0].name+'</span><span>'+series[1].name+'</span></div>':'')+
+    (relative?note('Każda linia pokazuje zmianę procentową od swojego pierwszego pomiaru w okresie.'):'')+
+    '<details data-keep="compare"'+(second?' open':'')+'><summary>Porównaj z drugim pomiarem</summary>'+
+    select('Drugi pomiar','compare',[['','Brak'],...choices.filter(([k])=>k!==primary)],second)+'</details>'+
+    '<details data-keep="dates"><summary>Daty i wartości</summary><ul class="metric-list">'+visibleRows.map(r=>
+      '<li><span>'+dateLabel(r.date)+(r.note?'<small>'+esc(r.note)+'</small>':'')+'</span><strong>'+
+      value(r,primary)+(second?'<small>'+value(r,second)+'</small>':'')+'</strong></li>').join('')+'</ul></details></section>';
+}
+
+function exerciseHistory(days, ui, start, end) {
+  const names=[...new Set(days.flatMap(d=>Object.keys(d.lifts||{}).filter(k=>d.lifts[k].length)))].sort((a,b)=>a.localeCompare(b,'pl'));
+  if (!names.length) return '';
   const name=names.includes(ui.exercise)?ui.exercise:names[0];
-  if (name) {
-    const exercises=days.filter(d=>d.lifts?.[name]);
-    const freq=new Map();
-    for(const d of exercises) for(const kg of new Set(d.lifts[name].map(p=>p[0]))) freq.set(kg,1+(freq.get(kg)||0));
-    const loads=[...freq.keys()].sort((a,b)=>freq.get(b)-freq.get(a)||b-a);
-    const kg=loads.includes(ui.load)?ui.load:loads[0];
-    const points=exercises.flatMap(d=>{const reps=d.lifts[name].filter(p=>p[0]===kg).map(p=>p[1]);return reps.length?[{t:+dateOf(d.date),v:Math.max(...reps)}]:[];});
-    out+='<label class="field">Ćwiczenie<select data-explore="exercise">'+names.map(n=>option(n,n,name)).join('')+'</select></label><label class="field">Obciążenie<select data-explore="load">'+loads.map(n=>option(n,fmt(n)+' kg',kg)).join('')+'</select></label>';
-    out+=plot([{name,unit:'powt.',points}],[],start,end,'powtórzenia');
-    out+=empty('Najlepsza seria przy '+fmt(kg)+' kg · '+points.map(p=>shortDate(new Date(p.t))+' ('+p.v+')').slice(-5).join(' → '));
-  } else out+=empty('Brak serii z ciężarem i powtórzeniami w wybranym zakresie.');
-  out+='</section>';
-  const bia=ms.filter(m=>m.valid && between(+m.ts) && m.z50);
-  if (bia.length) {
-    out+='<section class="card"><h2 class="h-card">Skład ciała · S400</h2><details><summary>'+bia.length+' odczytów z impedancją · '+new Set(bia.map(m=>dayKey(m.ts))).size+' dni</summary><div style="overflow-x:auto"><table><thead><tr><th>Termin</th><th>Tłuszcz %</th><th>Mięśnie kg</th><th>Woda %</th><th>Tętno</th></tr></thead><tbody>'+bia.map(m=>'<tr><td>'+numDate(m.ts)+' '+m.ts.toLocaleTimeString('pl',{hour:'2-digit',minute:'2-digit'})+'</td>'+[m.fatPct,m.muscleKg,m.waterPct,m.bpm].map(v=>'<td>'+fmt(v)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div></details></section>';
-  }
-  const recorded=rows.filter(r=>r.waist>0);
-  if(recorded.length>1) {
-    const intervals=recorded.slice(1).map((b,i)=>{
-      const a=recorded[i], sessions=days.filter(d=>d.date>a.date && d.date<=b.date);
-      return '<tr><td>'+shortDate(dateOf(a.date))+' → '+shortDate(dateOf(b.date))+'</td><td>'+fmt(b.waist-a.waist)+' cm</td><td>'+sessions.length+'</td><td>'+sessions.reduce((n,d)=>n+d.sets,0)+'</td></tr>';
-    });
-    out+='<section class="card"><h2 class="h-card">Między pomiarami talii</h2><table><thead><tr><th>Okres</th><th>Zmiana</th><th>Dni ćwiczeń</th><th>Serie</th></tr></thead><tbody>'+intervals.reverse().join('')+'</tbody></table>'+empty('Od dnia po pierwszym pomiarze do dnia drugiego włącznie. Zestawienie pokazuje współwystępowanie zmian.')+'</section>';
-  }
-  if(recorded.length) out+='<section class="card"><details><summary>Historia obwodów · '+recorded.length+' dat</summary>'+recorded.slice().reverse().map(r=>'<p class="fs13"><strong>'+numDate(dateOf(r.date))+'</strong> · '+Object.entries(metrics).filter(([k])=>k!=='kg'&&r[k]>0).map(([k,[label]])=>label+' '+fmt(r[k])+' cm').join(' · ')+(r.note?' · '+esc(r.note):'')+'</p>').join('')+'</details></section>';
-  return out;
+  const sessions=days.filter(d=>d.lifts?.[name]?.length).sort((a,b)=>a.date.localeCompare(b.date));
+  const loads=new Map();
+  for (const d of sessions) for (const w of new Set(d.lifts[name].map(p=>p[0]))) loads.set(w,1+(loads.get(w)||0));
+  const weights=[...loads.keys()].sort((a,b)=>loads.get(b)-loads.get(a)||b-a);
+  const kg=weights.includes(ui.load)?ui.load:weights[0];
+  const points=sessions.flatMap(d=>{
+    const reps=d.lifts[name].filter(p=>p[0]===kg).map(p=>p[1]);
+    return reps.length?[{t:+calendarDate(d.date),v:Math.max(...reps)}]:[];
+  });
+  return '<details class="trend-panel secondary-panel" data-keep="exercise"><summary>Powtórzenia w ćwiczeniu</summary>'+
+    select('Ćwiczenie','exercise',names.map(n=>[n,n]),name)+
+    select('Obciążenie','load',weights.map(w=>[w,fmt(w)+' kg']),kg)+
+    note('Najwięcej powtórzeń w jednej serii przy wybranym obciążeniu.')+
+    linesChart([{points,name}],'powt.',start,end)+'<ul class="metric-list">'+points.slice().reverse().map(p=>
+      '<li><span>'+numDate(new Date(p.t))+'</span><strong>'+p.v+' powt.</strong></li>').join('')+'</ul></details>';
+}
+
+export function explore(raw, daily, ms, ui, start, end) {
+  const training=raw?.training || [];
+  const all=measures(raw?.girths || [],daily);
+  const inRange=value=>{ const date=calendarDate(value); return date && +date>=start && +date<=end; };
+  const rows=all.filter(r=>inRange(r.date));
+  const days=training.filter(d=>inRange(d.date));
+  return (training.length ? volumeCard(days,start,end,ui.bucket)+exerciseHistory(days,ui,start,end) : '')+
+    waistCard(all,start,end,training)+compositionCard(ms,start,end,ui)+bodyHistory(rows,ui,start,end);
 }

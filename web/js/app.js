@@ -1,4 +1,5 @@
-import { explore } from './explore.js';
+import { explore, compositionRows } from './explore.js';
+import { calendarDate } from './volume.js';
 // FORMA — aplikacja: stan, routing (#/ekran), ekrany według mockupu „Waga S400”.
 import { ICON } from './icons.js';
 import {
@@ -23,7 +24,7 @@ const st = {
   daily: [],
   active: 'Ja',
   sync: { at: null, error: null, loading: false },
-  ui: { hist: 'all', histDays: 30, range: 365, tokenHash: null, msg: null, pwMsg: null },
+  ui: { hist: 'all', histDays: 30, range: 90, tokenHash: null, msg: null, pwMsg: null },
 };
 
 const $ = s => document.querySelector(s);
@@ -374,13 +375,15 @@ function scrTrendy() {
   const maW = r === 365 ? 30 : 7;
   const maLabel = maW === 30 ? 'średnia 30-dniowa' : 'średnia 7-dniowa';
   const today = startOfDay(now).getTime();
-  const available = [...(st.raw.training||[]), ...(st.raw.girths||[])].map(d=>Date.parse(String(d.date).slice(0,10)+'T00:00:00')).filter(Number.isFinite);
-  const startT = r ? today - (r - 1) * DAY : Math.min(today,...available,...st.daily.map(d=>+d.date));
+  const available = [...(st.raw?.training || []), ...(st.raw?.girths || [])]
+    .map(d => calendarDate(d.date)).filter(Boolean);
+  const startT = r ? +new Date(now.getFullYear(), now.getMonth(), now.getDate() - r + 1)
+    : Math.min(today, ...available.map(Number), ...st.daily.map(d => +d.date));
   const activity = explore(st.raw,st.daily,st.ms,st.ui,startT,+now);
   const maAll = C.rollingMean(st.daily, maW);
   const idx = st.daily.map((_, i) => i).filter(i => st.daily[i].date.getTime() >= startT);
   if (idx.length < 2) {
-    return { header, body: segHtml + activity + '<section class="card center"><p class="muted">Trend masy wymaga ważeń z co najmniej dwóch dni.</p></section>' };
+    return { header, body: segHtml + activity + (activity ? '' : '<section class="card center"><p class="muted">Trend masy wymaga ważeń z co najmniej dwóch dni.</p></section>') };
   }
   const pts = idx.map(i => ({ t: st.daily[i].date.getTime(), v: st.daily[i].kg * f() }));
   const ma = idx.map(i => ({ t: st.daily[i].date.getTime(), v: maAll[i] * f() }));
@@ -389,7 +392,7 @@ function scrTrendy() {
   const kgs = idx.map(i => st.daily[i].kg);
   const stag = C.stagnation(st.daily);
   const lbl = d => r === 365 ? MON[d.getMonth()] + ' ' + d.getFullYear() : shortDate(d);
-  let body = segHtml + activity;
+  let body = segHtml + activity + '<details class="trend-panel secondary-panel" data-keep="mass"><summary>Trend masy z wagi S400</summary><div class="weight-detail">';
   body += `<div class="row-between end">
       <div><div class="muted fs13">${maLabel} · ${relDay(st.daily[idx[idx.length - 1]].date, now).toLowerCase()}</div><div class="fs32">${W(maAll[idx[idx.length - 1]])} <span class="muted fs16">${U()}</span></div></div>
       <div class="right"><div class="muted fs13">zmiana w okresie</div><div class="fs20 w500">${WS(change)} ${U()}</div></div>
@@ -398,8 +401,8 @@ function scrTrendy() {
       ${chart({
         start: startT, end: today, points: pts, ma, dot: r > 100 ? 3 : 5,
         stagFrom: stag ? Math.max(stag.since.getTime(), startT) : null,
-        xLabels: [{ text: lbl(new Date(startT)), pos: 'start' }, { text: lbl(new Date(startT + Math.floor((r - 1) / 2) * DAY)), pos: 'middle' }, { text: 'dziś', pos: 'end' }],
-        aria: `Wykres masy, zakres ${r} dni, ${maLabel}`,
+        xLabels: [{ text: lbl(new Date(startT)), pos: 'start' }, { text: lbl(new Date((startT + today) / 2)), pos: 'middle' }, { text: 'dziś', pos: 'end' }],
+        aria: `Wykres masy, ${maLabel}`,
       })}
       <div class="legend">
         <span><svg width="10" height="10" aria-hidden="true"><circle cx="5" cy="5" r="3" class="lg-dot"></circle></svg>pomiar</span>
@@ -418,12 +421,11 @@ function scrTrendy() {
     <div class="stat"><div class="muted fs12">Min</div><div class="w500">${W(Math.min(...kgs))} <span class="muted fs12">${U()}</span></div></div>
     <div class="stat"><div class="muted fs12">Max</div><div class="w500">${W(Math.max(...kgs))} <span class="muted fs12">${U()}</span></div></div>
   </div>`;
-  return { header, body };
+  return { header, body: body + '</div></details>' };
 }
 
 // ---------- Skład ciała ----------
 function scrSklad() {
-  const now = new Date();
   const header = `<h1 class="title">Skład ciała</h1>${settingsBtn()}`;
   if (!configured()) return { header, body: banners() + setupCard() };
   let body = '';
@@ -431,37 +433,13 @@ function scrSklad() {
   if (!full) {
     return { header, body: body + `<section class="card center"><p class="muted">Brak pełnego pomiaru z impedancją. Stań na wadze boso, na suchych elektrodach, do końca pomiaru.</p></section>` };
   }
-  body += `<section class="card">
-    <div class="row-between baseline"><h2 class="h-card fs14">Zmierzone przez wagę</h2><span class="muted fs12">${relDay(full.ts, now).toLowerCase()} ${hm(full.ts)} · ${C.complete(full) ? 'pełny pomiar' : 'pomiar częściowy'}</span></div>
-    <dl class="kv mono-v">
-      <div><dt>Masa</dt><dd>${W(full.kg)} ${U()}</dd></div>
-      <div><dt>Tętno</dt><dd>${full.bpm == null ? '—' : fmtInt(full.bpm) + ' bpm'}</dd></div>
-    </dl>
-  </section>`;
-
-  const target = full.ts.getTime() - 30 * DAY;
-  const past = st.ms.filter(m => m.mine && m.z50 != null && Math.abs(m.ts - target) <= 5 * DAY)
-    .sort((a, b) => Math.abs(a.ts - target) - Math.abs(b.ts - target))[0];
-  const est = [];
-  const band = (label, value, val, err, lo, hi, note) => {
-    if (val == null) return est.push({ label, value: '—', pt: null, note: 'wymaga obu impedancji' });
-    est.push({ label, value, pt: ((val - lo) / (hi - lo) * 100), bl: ((val - err - lo) / (hi - lo) * 100), bw: (2 * err / (hi - lo) * 100), note });
-  };
   const fatKg = full.fatPct != null ? full.fatPct / 100 * full.kg : null;
-  band('Tkanka tłuszczowa', full.fatPct != null ? `${fmt(full.fatPct)} % (${W(fatKg)} ${U()})` : '—', full.fatPct, 4, 10, 45,
-    `±4 pp${past?.fatPct != null ? ' · 30 dni temu ' + fmt(past.fatPct) + ' %' : ''}`);
-  band('Masa mięśniowa', full.muscleKg != null ? `${W(full.muscleKg)} ${U()}` : '—', full.muscleKg, 3, full.muscleKg - 12.5, full.muscleKg + 12.5,
-    `±3 kg${past?.muscleKg != null ? ' · 30 dni temu ' + W(past.muscleKg) + ' ' + U() : ''}`);
-  band('Woda', full.waterPct != null ? `${fmt(full.waterPct)} %` : '—', full.waterPct, 3, 40, 65,
-    `±3 pp${past?.waterPct != null ? ' · 30 dni temu ' + fmt(past.waterPct) + ' %' : ''}`);
-  body += `<section class="card dashed">
-    <div class="row-between baseline"><h2 class="h-card fs14">Szacunki</h2><span class="muted fs12">pasek = przedział niepewności</span></div>
-    ${est.map(e => `<div class="est">
-      <div class="row-between baseline"><span class="muted fs14">${e.label}</span><span class="fs18">${e.value === '—' ? '—' : '≈ ' + e.value}</span></div>
-      ${e.pt == null ? '' : `<div class="band"><div class="band-r" style="left:${Math.max(0, e.bl).toFixed(1)}%;width:${e.bw.toFixed(1)}%"></div><div class="band-pt" style="left:${Math.max(0, Math.min(100, e.pt)).toFixed(1)}%"></div></div>`}
-      <div class="muted fs12">${e.note}</div>
-    </div>`).join('')}
-  </section>`;
+  body += `<section class="trend-panel"><h2 class="h-card">Skład ciała z S400</h2>
+    <p class="trend-note">${numDate(full.ts)} · ${hm(full.ts)} · wartości szacowane</p>
+    ${compositionRows(full, W(full.muscleKg) + ' ' + U())}</section>
+    <section class="trend-panel"><h2 class="h-card">Zmierzone przez wagę</h2>
+    <dl class="kv"><div><dt>Masa</dt><dd>${W(full.kg)} ${U()}</dd></div>
+    <div><dt>Tętno</dt><dd>${full.bpm == null ? '—' : fmtInt(full.bpm) + ' bpm'}</dd></div></dl></section>`;
 
   const bp = bodyProfile();
   const age = C.ageAt(bp.birthDate, full.ts);
@@ -470,16 +448,16 @@ function scrSklad() {
   const waterL = full.waterPct != null ? full.waterPct / 100 * full.kg : null;
   const kcal = C.bmr(full.kg, bp.heightCm, age, bp.sex);
   const missing = [!bp.heightCm && 'wzrost', age == null && 'datę urodzenia', !bp.sex && 'płeć'].filter(Boolean);
-  body += `<section class="card">
-    <div class="row-between baseline"><h2 class="h-card fs14">Wyliczone w aplikacji</h2><span class="muted fs12">z tego samego pomiaru</span></div>
+  body += `<details class="trend-panel secondary-panel" data-keep="indices"><summary>BMI i pozostałe wyliczenia</summary>
     <dl class="kv">
       <div><dt>BMI</dt><dd>${fmt(b)}</dd></div>
+      <div><dt>Masa tłuszczu</dt><dd>${fatKg == null ? '—' : W(fatKg) + ' ' + U()}</dd></div>
       <div><dt>Masa beztłuszczowa</dt><dd>${ffm == null ? '—' : W(ffm) + ' ' + U()}</dd></div>
       <div><dt>Woda w organizmie</dt><dd>${waterL == null ? '—' : fmt(waterL) + ' l'}</dd></div>
       <div><dt>Spoczynkowy wydatek energii</dt><dd>${kcal == null ? '—' : '≈ ' + fmtInt(Math.round(kcal / 10) * 10) + ' kcal/dobę'}</dd></div>
     </dl>
     ${missing.length ? `<p class="muted fs12 mt6">Uzupełnij ${missing.join(', ')} w <a class="link" href="#/ustawienia">Ustawieniach</a>, by policzyć wszystkie wskaźniki.</p>` : '<p class="muted fs12 mt6">Wydatek energii: wzór Mifflina–St Jeora.</p>'}
-  </section>`;
+  </details>`;
   return { header, body };
 }
 
@@ -645,10 +623,22 @@ function render() {
   if (!SCREENS[r]) r = 'pulpit';
   applyTheme();
   if (!st.raw && st.settings.mode === 'demo') return;
+  const sameRoute = r === lastRoute;
+  const opened = sameRoute ? Array.from(document.querySelectorAll('details[data-keep][open]'), el => el.dataset.keep) : [];
+  const active = sameRoute ? document.activeElement?.dataset : null;
   const scr = SCREENS[r]();
   const nav = r === 'ustawienia' ? '' : `<nav class="nav" aria-label="Główna nawigacja">${NAV.map(([k, l, ic]) =>
     `<a href="#/${k}"${k === r ? ' aria-current="page"' : ''}><span class="ind">${ic()}</span><span class="lbl">${l}</span></a>`).join('')}</nav>`;
   $('#app').innerHTML = `<header class="top">${scr.header}</header><main class="main${scr.flush ? ' flush' : ''}${nav ? '' : ' no-nav'}">${scr.body}</main>${nav}`;
+  for (const id of opened) {
+    const disclosure = document.querySelector('details[data-keep="'+CSS.escape(id)+'"]');
+    if (disclosure) disclosure.open = true;
+  }
+  if (active?.explore || active?.act === 'volume' || active?.act === 'range') {
+    const selector = active.explore ? '[data-explore="'+CSS.escape(active.explore)+'"]'
+      : '[data-act="'+active.act+'"][data-v="'+CSS.escape(active.v)+'"]';
+    document.querySelector(selector)?.focus({ preventScroll: true });
+  }
   document.title = TITLES[r] + ' · FORMA';
   if (r !== lastRoute) { window.scrollTo(0, 0); lastRoute = r; }
 }
@@ -660,12 +650,8 @@ function saveSettings(patch) {
 }
 
 const ACTIONS = {
-  series: el => {
-    const current=st.ui.series || ['kg','waist','abdomen'], key=el.dataset.v;
-    st.ui.series=current.includes(key)?current.filter(k=>k!==key):[...current.slice(-3),key];
-    render();
-  },
-  range: el => { st.ui.range = Number(el.dataset.v); render(); },
+  volume: el => { st.ui.bucket = el.dataset.v; render(); },
+  range: el => { st.ui.range = Number(el.dataset.v); st.ui.bucket = null; render(); },
   hist: el => { st.ui.hist = el.dataset.v; render(); },
   more: () => { st.ui.histDays += 30; render(); },
   unit: el => { saveSettings({ unit: el.dataset.v }); render(); },
@@ -732,9 +718,13 @@ document.addEventListener('click', e => {
 document.addEventListener('change', async e => {
   const el = e.target;
   if (el.dataset.explore) {
-    if (el.dataset.explore === 'exercise') { st.ui.exercise=el.value; st.ui.load=null; }
-    else st.ui.load=Number(el.value);
-    render(); return;
+    const field = el.dataset.explore;
+    if (!['exercise','load','measure','compare','reading'].includes(field)) return;
+    if (field === 'exercise') st.ui.load = null;
+    if (field === 'measure' && el.value === st.ui.compare) st.ui.compare = '';
+    st.ui[field] = field === 'load' ? Number(el.value) : el.value;
+    render();
+    return;
   }
   if (el.dataset.actChange === 'import' && el.files?.[0]) {
     const file = el.files[0];

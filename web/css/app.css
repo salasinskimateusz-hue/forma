@@ -216,3 +216,56 @@ dialog::backdrop { background: rgb(0 0 0 / .4); }
 @media (min-width: 600px) {
   .app { border-left: 1px solid var(--div); border-right: 1px solid var(--div); }
 }
+
+/* Trendy i pomiary na ekranie telefonu */
+.trend-panel { padding: 18px 4px 12px; border-top: 1px solid var(--div); min-width: 0; }
+.trend-panel .h-card { font-size: 19px; line-height: 1.35; }
+.trend-note, .volume-axis, .volume-scale { font-size: 13px; line-height: 1.5; color: var(--onv); }
+.trend-note { margin-top: 6px; }
+.trend-panel summary { cursor: pointer; color: var(--pri); padding: 12px 0; font-size: 14px; font-weight: 500; min-height: 44px; }
+.trend-panel details { border-top: 1px solid var(--div); margin-top: 12px; }
+.trend-panel details + details { margin-top: 0; }
+.secondary-panel { padding-block: 0; }
+.trend-field { margin: 12px 0; }
+.trend-field select { background: var(--bg); }
+.trend-panel strong, .trend-panel b, .composition-rows dd, .metric-list { font-variant-numeric: tabular-nums; }
+.volume-panel { background: var(--c1); border-radius: 16px; padding: 18px 16px 4px; border: 0; }
+.volume-plot { display: grid; grid-template-columns: 39px minmax(0,1fr); height: 126px; margin-top: 22px; }
+.volume-scale { display: flex; flex-direction: column; justify-content: space-between; font-size: 12px; line-height: 1; }
+.volume-bars { position: relative; display: flex; align-items: stretch; border-block: 1px solid var(--ov); }
+.volume-bars::before { content: ''; position: absolute; inset: 50% 0 auto; border-top: 1px solid var(--div); }
+.volume-bar { display: flex; align-items: flex-end; justify-content: center; position: relative; flex: 1; min-width: 0; padding: 0; border: 0; background: transparent; }
+.volume-bar span { display: block; width: min(68%,32px); background: var(--pri); opacity: .58; border-radius: 3px 3px 0 0; }
+.volume-bar[aria-pressed=true] span, .volume-bar:hover span { opacity: 1; }
+.volume-bar[aria-pressed=true]::after { content: ''; height: 3px; position: absolute; inset: auto 5% -5px; background: var(--on); }
+.volume-axis { display: flex; justify-content: space-between; margin: 8px 0 16px 39px; font-size: 12px; }
+.volume-readout, .metric-list li { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.volume-readout { padding-top: 12px; border-top: 1px solid var(--div); flex-wrap: wrap; gap: 4px 12px; }
+.volume-readout b { font-size: 20px; font-weight: 500; }
+.volume-readout strong { font-size: 14px; font-weight: 500; }
+.volume-readout div > span, .metric-list small { display: block; font-size: 13px; line-height: 1.5; color: var(--onv); }
+.waist-pair { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 16px; max-width: 360px; margin: 16px 0; }
+.waist-pair > span { color: var(--onv); }
+.waist-pair div > span { display: block; color: var(--onv); font-size: 13px; }
+.waist-pair strong, .trend-value { font-size: 24px; font-weight: 500; }
+.waist-pair small { font-size: 15px; font-weight: 400; }
+.waist-delta { font-size: 15px; }
+.composition-rows { margin-top: 10px; }
+.composition-rows div, .metric-list li { padding: 10px 0; border-bottom: 1px solid var(--div); }
+.composition-rows div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.composition-rows div:last-child, .metric-list li:last-child { border-bottom: 0; }
+.composition-rows dd { font-size: 20px; font-weight: 500; }
+.metric-list { padding: 0; margin: 4px 0; list-style: none; font-size: 14px; }
+.metric-list strong { text-align: right; font-weight: 500; flex-shrink: 0; }
+.metric-list small { font-weight: 400; }
+.measure-line.line-0 { fill: var(--pri); stroke: var(--pri); }
+.measure-line.line-1 { fill: var(--onv); stroke: var(--onv); }
+.measure-line.line-1 path { stroke-dasharray: 6 4; }
+.measure-legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 13px; }
+.measure-legend span::before { content: ''; display: inline-block; vertical-align: middle; width: 18px; margin-right: 6px; border-top: 2px solid var(--pri); }
+.measure-legend span + span::before { border-top: 2px dashed var(--onv); }
+.weight-detail { display: grid; gap: 12px; }
+@media (max-width: 380px) {
+  .seg button { padding-inline: 3px; min-width: 0; }
+  .waist-pair { gap: 10px; }
+}
