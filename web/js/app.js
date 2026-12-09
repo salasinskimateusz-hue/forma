@@ -555,7 +555,8 @@ function scrUstawienia() {
   } else if (s.mode === 'script') {
     body += `<div class="form">
       <p class="muted fs13">Odczyt przez plik <span class="mono">Odczyt.gs</span> w projekcie Apps Script, który już zapisuje pomiary z ESP32. Instrukcja: README.md.</p>
-      <label class="field"><span>Adres wdrożenia (…/exec)</span><input type="url" data-set="sheetUrl" value="${esc(s.sheetUrl)}" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"></label>
+      ${s.sheetUrl && s.token ? '' : `<p class="muted fs13">Masz link konfiguracyjny z komputera? Wklej go w całości w pole poniżej — adres i token uzupełnią się same.</p>`}
+      <label class="field"><span>Adres wdrożenia (…/exec) lub link konfiguracyjny</span><input type="url" data-set="sheetUrl" value="${esc(s.sheetUrl)}" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"></label>
       <label class="field"><span>Token odczytu</span><input type="password" data-set="token" value="${esc(s.token)}" autocomplete="off" spellcheck="false"></label>
       <div class="btnrow">
         <button type="button" class="btn outline" data-act="gentoken">${ICON.plus(18)}Nowy token</button>
@@ -718,6 +719,10 @@ document.addEventListener('change', async e => {
   let v = el.value;
   if (['goalKg', 'startKg', 'heightCm', 'refreshMin'].includes(key)) v = v === '' ? null : Number(String(v).replace(',', '.'));
   if (key === 'sheetUrl' || key === 'token') v = String(v).trim();
+  if (key === 'sheetUrl' && /polacz\?/.test(v)) {
+    if (applySetupLink(v)) return loadData();
+    return render();
+  }
   saveSettings({ [key]: v });
   if (key === 'scenario') return loadData();
   if (key === 'refreshMin') schedule();
@@ -740,28 +745,49 @@ document.addEventListener('visibilitychange', () => {
   if (s.mode === 'script' && (!st.sync.at || Date.now() - st.sync.at > (Number(s.refreshMin) || 15) * 60000)) loadData();
   else render();
 });
-window.addEventListener('hashchange', render);
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', render);
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
 
-/** Link konfiguracyjny: #/polacz?u=<adres …/exec>&t=<token>. Fragment po # nie trafia do żadnego serwera. */
-function applySetupLink() {
-  const m = /^#\/?polacz\?(.*)$/.exec(location.hash);
-  if (!m) return;
-  const q = new URLSearchParams(m[1]);
-  const u = (q.get('u') || '').trim(), t = (q.get('t') || '').trim();
-  history.replaceState(null, '', location.pathname + location.search + '#/pulpit');
-  if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u) || !/^[0-9a-f]{64}$/.test(t)) {
-    st.ui.msg = { ok: false, text: 'Link konfiguracyjny jest niepoprawny.' };
-    return;
-  }
-  saveSettings({ mode: 'script', sheetUrl: u, token: t });
-  st.raw = null;
+/** Link konfiguracyjny: #/polacz?u=<adres …/exec>&t=<token>. Fragment po # nie trafia do żadnego serwera.
+ *  Odczyt jest celowo tolerancyjny: komunikatory potrafią zamienić & na &amp; albo odkodować %2F. */
+function parseSetupLink(text) {
+  let s = String(text || '');
+  try { s = decodeURIComponent(s); } catch { /* zostaw jak jest */ }
+  const i = s.indexOf('polacz?');
+  if (i < 0) return null;
+  const rest = s.slice(i);
+  const u = (rest.match(/https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec/) || [])[0];
+  const t = (rest.match(/[?&;]t=([0-9a-f]{64})(?![0-9a-f])/) || [])[1];
+  return { u, t };
 }
 
-applySetupLink();
+/** Zwraca true, gdy zapisano nowe ustawienia. */
+function applySetupLink(text) {
+  const r = parseSetupLink(text);
+  if (!r) return false;
+  if (!r.u || !r.t) {
+    st.ui.msg = { ok: false, text: 'Link konfiguracyjny jest niepełny — skopiuj go jeszcze raz w całości.' };
+    return false;
+  }
+  saveSettings({ mode: 'script', sheetUrl: r.u, token: r.t });
+  st.raw = null; st.ui.tokenHash = null;
+  st.ui.msg = { ok: true, text: 'Połączono z arkuszem z linku konfiguracyjnego.' };
+  return true;
+}
+
+/** Link otwarty z zewnątrz: przy starcie albo gdy aplikacja była już otwarta (wtedy zmienia się tylko #). */
+function applySetupHash() {
+  if (!/^#\/?polacz\?/.test(location.hash)) return false;
+  const ok = applySetupLink(location.hash);
+  history.replaceState(null, '', location.pathname + location.search + '#/pulpit');
+  return ok;
+}
+
+window.addEventListener('hashchange', () => { if (applySetupHash()) loadData(); else render(); });
+
+applySetupHash();
 schedule();
 loadData();
