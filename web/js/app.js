@@ -116,7 +116,7 @@ async function loadData() {
 
 const configured = () => {
   const s = st.settings;
-  return s.mode === 'demo' || (s.mode === 'script' && s.sheetUrl && s.token) || (s.mode === 'file' && st.raw);
+  return s.mode === 'demo' || (s.mode === 'script' && s.sheetUrl && s.token && st.raw) || (s.mode === 'file' && st.raw);
 };
 
 // ---------- Wspólne elementy ----------
@@ -157,6 +157,14 @@ function banners() {
 
 function setupCard() {
   const s = st.settings;
+  if (s.mode === 'script' && s.sheetUrl && s.token) {
+    return `<section class="card hero center">
+      ${ICON.wifiOff(48)}
+      <h2 class="h-xl">${st.sync.loading ? 'Pobieranie danych…' : 'Brak danych z arkusza'}</h2>
+      <p class="muted">${st.sync.loading ? 'Łączę się z Apps Script.' : 'Nie udało się pobrać pomiarów. Sprawdź adres wdrożenia i token w Ustawieniach.'}</p>
+      <a class="btn filled" href="#/ustawienia">Przejdź do ustawień</a>
+    </section>`;
+  }
   return `<section class="card hero center">
     ${ICON.scale()}
     <h2 class="h-xl">Podłącz dane</h2>
@@ -553,6 +561,7 @@ function scrUstawienia() {
         <button type="button" class="btn outline" data-act="gentoken">${ICON.plus(18)}Nowy token</button>
         ${s.token ? `<button type="button" class="btn outline" data-act="showhash">Pokaż skrót</button>` : ''}
         <button type="button" class="btn filled" data-act="test">${ICON.sync(18)}Połącz</button>
+        ${s.sheetUrl && s.token ? `<button type="button" class="btn outline" data-act="setuplink">${ICON.copy()}Link na inne urządzenie</button>` : ''}
       </div>
       ${st.ui.tokenHash ? `<div class="hashbox"><div class="fs13">Wklej ten skrót do <span class="mono">READ_TOKEN_HASH</span> w Odczyt.gs (sam token zostaje tylko w tej aplikacji):</div><code>${st.ui.tokenHash}</code><button type="button" class="text-btn" data-act="copyhash">${ICON.copy()}Kopiuj</button></div>` : ''}
       <label class="field"><span>Odświeżanie</span><select data-set="refreshMin">${[5, 15, 60].map(v => `<option value="${v}"${Number(s.refreshMin) === v ? ' selected' : ''}>co ${v} min</option>`).join('')}</select></label>
@@ -647,6 +656,13 @@ const ACTIONS = {
     st.ui.msg = st.sync.error ? { ok: false, text: 'Błąd: ' + st.sync.error } : { ok: true, text: `Połączono · ${st.ms.length} pomiarów.` };
     render();
   },
+  setuplink: async () => {
+    const s = st.settings;
+    const link = location.origin + location.pathname + '#/polacz?u=' + encodeURIComponent(s.sheetUrl) + '&t=' + s.token;
+    try { await navigator.clipboard.writeText(link); st.ui.msg = { ok: true, text: 'Skopiowano link. Otwórz go na telefonie — zawiera token, więc nie udostępniaj go innym.' }; }
+    catch { st.ui.msg = { ok: false, text: 'Nie udało się skopiować linku.' }; }
+    render();
+  },
   assign: el => openAssign(el.dataset.id),
 };
 
@@ -731,5 +747,21 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
 
+/** Link konfiguracyjny: #/polacz?u=<adres …/exec>&t=<token>. Fragment po # nie trafia do żadnego serwera. */
+function applySetupLink() {
+  const m = /^#\/?polacz\?(.*)$/.exec(location.hash);
+  if (!m) return;
+  const q = new URLSearchParams(m[1]);
+  const u = (q.get('u') || '').trim(), t = (q.get('t') || '').trim();
+  history.replaceState(null, '', location.pathname + location.search + '#/pulpit');
+  if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u) || !/^[0-9a-f]{64}$/.test(t)) {
+    st.ui.msg = { ok: false, text: 'Link konfiguracyjny jest niepoprawny.' };
+    return;
+  }
+  saveSettings({ mode: 'script', sheetUrl: u, token: t });
+  st.raw = null;
+}
+
+applySetupLink();
 schedule();
 loadData();
