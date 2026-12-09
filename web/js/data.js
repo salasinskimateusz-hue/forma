@@ -23,6 +23,7 @@ export function parseProfile(rows) {
     const key = norm(k);
     if (!key) continue;
     p.raw.push([String(k), v]);
+    if (key === 'korekty w bazie' && /^https:\/\/docs\.google\.com\/spreadsheets\/d\/[\w-]+\/edit#gid=\d+$/.test(String(v))) p.reviewUrl = String(v);
     if (/wzrost|height/.test(key)) { let h = parseNum(v); if (h && h < 3) h *= 100; p.heightCm = h; }
     else if (/urodz|birth/.test(key)) p.birthDate = parseDate(v);
     else if (/płeć|plec|sex|gender/.test(key)) p.sex = /^(k|f|w)/i.test(String(v).trim()) ? 'f' : 'm';
@@ -44,8 +45,9 @@ export function parseTables(table, profileRows, opts = {}) {
   const iKg = pick(H, h => /^(masa|waga|weight)/.test(h) && !/mięś|mies|musc/.test(h), 1);
   const iId = pick(H, h => /\bid\b|identyfikator/.test(h), 2);
   const iBpm = pick(H, h => /tętno|tetno|bpm|puls|heart/.test(h), 3);
-  const i50 = pick(H, h => /\b50\s*khz/.test(h), 4);
-  const i250 = pick(H, h => /250\s*khz/.test(h), 5);
+  const i50 = pick(H, h => /\b50\s*khz/.test(h), /250\s*khz/.test(H[4]) ? -1 : 4);
+  const i250 = pick(H, h => /\b250\s*khz/.test(h), /\b50\s*khz/.test(H[5]) ? -1 : 5);
+  const excludedIndex = H.indexOf('wyklucz z analiz');
   const iFat = pick(H, h => /tłuszcz|tluszcz|\bfat\b/.test(h), 6);
   const iMus = pick(H, h => /mięś|mies|musc/.test(h), 7);
   const iWat = pick(H, h => /wod|water/.test(h), 8);
@@ -67,6 +69,7 @@ export function parseTables(table, profileRows, opts = {}) {
       id: id || 'row-' + ts.getTime(),
       ts, kg,
       profile: pm && Number(pm[1]) === wp ? name : 'unknown',
+      excludedInBase: r[excludedIndex] === true || /^(true|prawda)$/i.test(String(r[excludedIndex])),
       incomplete: kg == null,
       note: null,
       bpm: pos(r[iBpm]), z50: pos(r[i50]), z250: pos(r[i250]),

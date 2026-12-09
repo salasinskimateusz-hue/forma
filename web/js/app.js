@@ -66,7 +66,7 @@ function prepare() {
   st.active = raw.profiles?.[0]?.name || 'Ja';
   st.ms = raw.measurements.map(m => {
     const o = st.overrides[m.id];
-    const excluded = o === '__excluded';
+    const excluded = m.excludedInBase || o === '__excluded';
     const profile = o && !excluded ? o : m.profile;
     const mm = { ...m, profile, excluded, assigned: !!o };
     mm.mine = profile === st.active && !excluded;
@@ -117,13 +117,11 @@ async function loadData() {
       } catch (e) {
         if (version !== loadVersion) return;
         st.sync.loading = false;
-        if (e.code === 'DENIED') {            // złe lub zmienione hasło: zapytaj ponownie
+        if (e.code === 'DENIED' || e.code === 'LOCKED') {            // złe lub zmienione hasło: zapytaj ponownie
           saveSettings({ token: '' });
           S.clearCache(); st.raw = null; st.sync.at = null;
-          st.ui.pwMsg = 'Złe hasło. Spróbuj jeszcze raz.';
-        } else if (e.code === 'LOCKED') {
-          st.ui.pwMsg = 'Za dużo błędnych prób. Spróbuj za godzinę.';
-          st.sync.error = e.message;
+          st.ui.pwMsg = e.code === 'LOCKED' ? 'Za dużo prób. Sprawdź hasło.' : 'Złe hasło. Spróbuj jeszcze raz.';
+
         } else st.sync.error = e.message || String(e);
       }
     }
@@ -729,9 +727,10 @@ function openAssign(id) {
     <p class="muted fs14">${relDay(m.ts)} ${hm(m.ts)} · ${W(m.kg)} ${U()}</p>
     <div class="dlg-opts">
       ${profiles.map(p => `<button type="button" class="btn outline wide" data-act-dlg="${esc(p)}" data-id="${esc(id)}">${esc(p)}</button>`).join('')}
-      <button type="button" class="btn outline wide" data-act-dlg="__excluded" data-id="${esc(id)}">Wyklucz z obliczeń</button>
+      <button type="button" class="btn outline wide" data-act-dlg="__excluded" data-id="${esc(id)}">Wyklucz na tym urządzeniu</button>
       ${m.assigned ? `<button type="button" class="btn outline wide" data-act-dlg="__reset" data-id="${esc(id)}">Cofnij przypisanie</button>` : ''}
     </div>
+    ${st.settings.mode === 'script' && st.raw.profile?.reviewUrl ? `<p class="muted fs13"><a class="link" target="_blank" rel="noopener noreferrer" href="${esc(st.raw.profile.reviewUrl)}">Zmień dla wszystkich urządzeń i mentora</a> · w wierszu ważenia zaznacz lub odznacz „Wyklucz z analiz”.</p>` : ''}
     <div class="btnrow end"><button class="text-btn" value="cancel">Anuluj</button></div>
   </form>`;
   dlg.showModal();

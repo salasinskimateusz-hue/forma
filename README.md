@@ -47,7 +47,7 @@ Cel (masa docelowa, start) ustawiasz w aplikacji; zapisuje się lokalnie na urz�
 
 ## Bramka, obwody i treningi
 
-Bramka wysyła kontakt po uruchomieniu i co 6 godzin bez potwierdzonego zapisu. Brak kontaktu przez 18 godzin jest widoczny w zakładce Bramka. Czas przyjęcia nadaje Google. Wspólny skoroszyt zawiera zakładki Pomiary, Profil, Bramka, Obwody i Serie GymRun. Widok Trendy pokazuje liczbę dni treningowych, serie i talię w wybranym okresie. Błędne przypisanie ważenia można skorygować w Historii. Ręczne korekty w aplikacji są lokalne dla przeglądarki.
+Bramka wysyła kontakt po uruchomieniu i co 6 godzin bez potwierdzonego zapisu. Brak kontaktu przez 18 godzin jest widoczny w zakładce Bramka. Czas przyjęcia nadaje Google. Wspólny skoroszyt zawiera zakładki Pomiary, Profil, Bramka, Obwody i Serie GymRun. Widok Trendy pokazuje liczbę dni treningowych, serie i talię w wybranym okresie. Błędne przypisanie ważenia można skorygować w Historii. Opcja lokalna dotyczy przeglądarki. Korekta wspólna otwiera zakładkę Pomiary. Zaznaczenie pola „Wyklucz z analiz” jest widoczne na urządzeniach po odświeżeniu i obowiązuje mentora.
 
 Testy regresji uruchom poleceniem `node tests/audit.mjs`.
 

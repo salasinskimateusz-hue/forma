@@ -7,6 +7,8 @@ const row = (id, high = 463) => parseTables([head,['01.01.2025',80,id,65,high,51
 assert.equal(row('').profile, 'unknown');
 assert.equal(row('legacy').profile, 'unknown');
 assert.equal(row('s400-2-123').profile, 'unknown');
+assert.equal(parseTables([[...head,'Wyklucz z analiz'],['01.01.2025',80,'s400-1-123',65,460,510,true]],[]).measurements[0].excludedInBase,true);
+assert.equal(parseTables([head.slice(0,5),['01.01.2025',80,'s400-1-123',65,460]],[]).measurements[0].z50,null);
 const mine = row('s400-1-123');
 assert.equal(mine.profile,'Ja');
 assert.deepEqual([mine.z50,mine.z250],[511,463]);
