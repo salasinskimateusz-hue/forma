@@ -2,6 +2,8 @@
 // oraz model składu ciała Xiaomi Home S400 (port formuł z arkusza, Bodymiscale 2026.10.5).
 import { DAY, startOfDay, dayKey } from './util.js';
 
+export const complete = m => m.kg > 0 && m.z50 > 0 && m.z250 > 0 && m.bpm > 0;
+
 export function flagsOf(m, active) {
   const f = [];
   if (m.excluded) f.push('wykluczony');
@@ -9,7 +11,11 @@ export function flagsOf(m, active) {
   else if (m.profile !== active) f.push('profil ' + m.profile);
   if (m.incomplete) f.push('niepełny pomiar');
   if (m.note) f.push(m.note);
-  if (m.kg != null && !m.incomplete && m.z50 == null) f.push('bez BIA');
+  if (m.kg != null && !m.incomplete) {
+    if (!m.z50 && !m.z250) f.push('bez BIA');
+    else if (!m.z50 || !m.z250) f.push(!m.z50 ? 'brak 50 kHz' : 'brak 250 kHz');
+    if (!m.bpm) f.push('brak tętna');
+  }
   return f;
 }
 
@@ -63,11 +69,11 @@ export function stagnation(days, { threshold = 0.2, minDays = 10 } = {}) {
   let lo = ma[ma.length - 1], hi = lo, from = ma.length - 1;
   for (let j = ma.length - 2; j >= 0; j--) {
     const nlo = Math.min(lo, ma[j]), nhi = Math.max(hi, ma[j]);
-    if (nhi - nlo >= threshold) break;
+    if (Math.round((days[j + 1].date - days[j].date) / DAY) > 3 || nhi - nlo >= threshold) break;
     lo = nlo; hi = nhi; from = j;
   }
   const span = Math.round((days[days.length - 1].date - days[from].date) / DAY) + 1;
-  return span >= minDays ? { days: span, since: days[from].date, threshold, minDays } : null;
+  return span >= minDays && days.length - from >= Math.ceil(span / 2) ? { days: span, since: days[from].date, threshold, minDays } : null;
 }
 
 export function forecast(current, goal, tempo, now = new Date()) {

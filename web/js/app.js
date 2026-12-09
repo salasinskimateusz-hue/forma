@@ -77,16 +77,24 @@ function prepare() {
   st.daily = C.daily(st.ms);
 }
 
+let loadVersion = 0;
+function applySnapshot(c) {
+  st.raw = parseTables(c.table, c.profile, st.settings);
+  st.raw.status = c.status;
+  st.raw.training = c.training || [];
+  st.raw.girths = c.girths || [];
+}
 function fromCache() {
   const c = S.loadCache();
-  if (!c || c.mode !== st.settings.mode) return false;
-  st.raw = parseTables(c.table, c.profile, st.settings);
+  if (!c || c.mode !== st.settings.mode || (c.mode === 'script' && (!st.settings.token || c.url !== st.settings.sheetUrl))) return false;
+  applySnapshot(c);
   st.sync.at = new Date(c.fetchedAt);
   st.sync.fileName = c.fileName || null;
   return true;
 }
 
 async function loadData() {
+  const version = ++loadVersion;
   const s = st.settings;
   st.sync.error = null;
   if (s.mode === 'demo') {
@@ -100,14 +108,18 @@ async function loadData() {
       st.sync.loading = true;
       prepare(); render();
       try {
-        const { table, profile } = fromScriptJson(await fetchSheet(s.sheetUrl, s.token));
-        S.saveCache({ mode: 'script', table, profile, fetchedAt: Date.now() });
-        st.raw = parseTables(table, profile, s);
+        const source = s.sheetUrl;
+        const snapshot = fromScriptJson(await fetchSheet(source, s.token));
+        if (version !== loadVersion) return;
+        S.saveCache({ ...snapshot, mode: 'script', url: source, fetchedAt: Date.now() });
+        applySnapshot(snapshot);
         st.sync = { at: new Date(), error: null, loading: false };
       } catch (e) {
+        if (version !== loadVersion) return;
         st.sync.loading = false;
         if (e.code === 'DENIED') {            // złe lub zmienione hasło: zapytaj ponownie
           saveSettings({ token: '' });
+          S.clearCache(); st.raw = null; st.sync.at = null;
           st.ui.pwMsg = 'Złe hasło. Spróbuj jeszcze raz.';
         } else if (e.code === 'LOCKED') {
           st.ui.pwMsg = 'Za dużo błędnych prób. Spróbuj za godzinę.';
@@ -234,19 +246,19 @@ function scrPulpit() {
   const prev = [...st.daily].reverse().find(d => d.date < lastDay);
   const delta = prev ? last.kg - prev.kg : null;
   const deltaLbl = prev ? (daysBetween(prev.date, lastDay) === 1 ? 'vs wczoraj' : 'vs ' + shortDate(prev.date)) : '';
-  const partial = last.z50 == null;
-  const lastFull = mine.find(m => m.z50 != null);
+  const partial = !C.complete(last);
+  const lastFull = mine.find(C.complete);
   const arrow = delta == null ? '' : delta < -0.05 ? ICON.down() : delta > 0.05 ? ICON.up() : ICON.flat();
 
   body += `<section class="card hero">
     <div class="muted fs14">Ostatni pomiar</div>
     <div class="big-num"><span class="n57">${W(last.kg)}</span><span class="unit22">${U()}</span></div>
-    <div class="muted fs14">${relDay(last.ts, now)}, ${hm(last.ts)} · profil ${esc(st.active)}${partial ? ' · tylko masa' : ''}</div>
+    <div class="muted fs14">${relDay(last.ts, now)}, ${hm(last.ts)} · profil ${esc(st.active)}${partial ? ' · pomiar częściowy' : ''}</div>
     <div class="chips">
       ${delta != null ? `<span class="chip tonal">${arrow}${WS(delta)} ${U()} ${deltaLbl}</span>` : `<span class="chip tonal">pierwszy pomiar</span>`}
-      ${partial ? '<span class="chip outline">bez BIA</span>' : ''}
+      ${partial ? '<span class="chip outline">' + last.flags.map(esc).join(' · ') + '</span>' : ''}
     </div>
-    ${partial ? `<p class="note">Pomiar częściowy: brak impedancji (skarpetki, suche stopy?).${lastFull ? ' Skład ciała z ' + shortDate(lastFull.ts) + '.' : ''}</p>` : ''}
+    ${partial ? `<p class="note">Brak części odczytów.${lastFull ? ' Skład ciała z ' + shortDate(lastFull.ts) + '.' : ''}</p>` : ''}
   </section>`;
 
   const a7 = C.windowMean(st.daily, now, 7), p7 = C.windowMean(st.daily, now, 7, 7);
@@ -344,7 +356,7 @@ function scrHistoria() {
           <div class="hrow"><span class="hkg${m.valid ? '' : ' dim'}">${m.kg == null ? '—' : W(m.kg)} <span class="hunit">${U()}</span></span><span class="muted fs13">${delta}</span></div>
           ${m.flags.length ? `<div class="flags">${m.flags.map(x => `<span class="flag">${esc(x)}</span>`).join('')}</div>` : ''}
         </div>
-        ${(m.profile === 'unknown' || m.assigned) && m.kg != null ? `<button type="button" class="text-btn" data-act="assign" data-id="${esc(m.id)}">${m.assigned ? 'Zmień' : 'Przypisz'}</button>` : ''}
+        ${m.kg != null ? `<button type="button" class="text-btn" data-act="assign" data-id="${esc(m.id)}">${m.profile === 'unknown' ? 'Przypisz' : 'Zmień'}</button>` : ''}
       </li>`;
     }
     body += '</ul>';
@@ -354,6 +366,34 @@ function scrHistoria() {
 }
 
 // ---------- Trendy ----------
+function trainingAndWaist(now, startT) {
+  const inRange = value => {
+    const date = parseDate(value);
+    return date && date >= startT && date <= now;
+  };
+  const days = (st.raw.training || []).filter(d => inRange(d.date));
+  const girths = (st.raw.girths || []).filter(g => inRange(g.date) && g.waist > 0)
+    .sort((a,b) => parseDate(a.date) - parseDate(b.date));
+  if (!st.raw.training?.length && !st.raw.girths?.length) return '';
+  const latest = days.at(-1), waist = girths.at(-1);
+  const count = days.reduce((sum,d) => sum + d.sets, 0);
+  let html = '<section class="card"><h2 class="h-card">Treningi siłowe</h2>';
+  html += '<p class="fs18">' + days.length + ' dni treningowych · ' + count + ' serii</p>';
+  if (latest) html += '<p class="muted fs13">Ostatni trening ' + numDate(parseDate(latest.date)) +
+    ' · ' + latest.routines.map(esc).join(', ') + ' · ' + latest.sets + ' serii</p>';
+  if (days.length > 1) {
+    const points = days.map(d => ({t:parseDate(d.date).getTime(), v:d.sets}));
+    html += chart({start:startT,end:now.getTime(),points,ma:[],h:130,aria:'Serie w dniach treningowych'});
+  }
+  html += '</section><section class="card"><h2 class="h-card">Obwód talii</h2>';
+  if (!waist) return html + '<p class="muted">Brak pomiarów talii w tym okresie.</p></section>';
+  html += '<p class="fs18">' + fmt(waist.waist) + ' cm · ' + numDate(parseDate(waist.date)) + '</p>';
+  if (girths.length > 1) {
+    const points = girths.map(g => ({t:parseDate(g.date).getTime(),v:Number(g.waist)}));
+    html += chart({start:startT,end:now.getTime(),points,ma:[],h:130,aria:'Pomiary talii w centymetrach'});
+  }
+  return html + '</section>';
+}
 function scrTrendy() {
   const now = new Date();
   const header = `<h1 class="title">Trendy</h1>${settingsBtn()}`;
@@ -364,10 +404,11 @@ function scrTrendy() {
   const maLabel = maW === 30 ? 'średnia 30-dniowa' : 'średnia 7-dniowa';
   const today = startOfDay(now).getTime();
   const startT = today - (r - 1) * DAY;
+  const activity = trainingAndWaist(now, startT);
   const maAll = C.rollingMean(st.daily, maW);
   const idx = st.daily.map((_, i) => i).filter(i => st.daily[i].date.getTime() >= startT);
   if (idx.length < 2) {
-    return { header, body: segHtml + `<section class="card center"><p class="muted">Za mało pomiarów w tym zakresie, żeby narysować trend (potrzebne co najmniej 2 dni).</p></section>` };
+    return { header, body: segHtml + activity + '<section class="card center"><p class="muted">Trend masy wymaga ważeń z co najmniej dwóch dni.</p></section>' };
   }
   const pts = idx.map(i => ({ t: st.daily[i].date.getTime(), v: st.daily[i].kg * f() }));
   const ma = idx.map(i => ({ t: st.daily[i].date.getTime(), v: maAll[i] * f() }));
@@ -376,7 +417,7 @@ function scrTrendy() {
   const kgs = idx.map(i => st.daily[i].kg);
   const stag = C.stagnation(st.daily);
   const lbl = d => r === 365 ? MON[d.getMonth()] + ' ' + d.getFullYear() : shortDate(d);
-  let body = segHtml;
+  let body = segHtml + activity;
   body += `<div class="row-between end">
       <div><div class="muted fs13">${maLabel} · ${relDay(st.daily[idx[idx.length - 1]].date, now).toLowerCase()}</div><div class="fs32">${W(maAll[idx[idx.length - 1]])} <span class="muted fs16">${U()}</span></div></div>
       <div class="right"><div class="muted fs13">zmiana w okresie</div><div class="fs20 w500">${WS(change)} ${U()}</div></div>
@@ -414,12 +455,12 @@ function scrSklad() {
   const header = `<h1 class="title">Skład ciała</h1>${settingsBtn()}`;
   if (!configured()) return { header, body: banners() + setupCard() };
   let body = '';
-  const full = st.ms.find(m => m.mine && !m.incomplete && m.z50 != null);
+  const full = st.ms.find(m => m.valid && C.complete(m)) || st.ms.find(m => m.valid && m.z50);
   if (!full) {
     return { header, body: body + `<section class="card center"><p class="muted">Brak pełnego pomiaru z impedancją. Stań na wadze boso, na suchych elektrodach, do końca pomiaru.</p></section>` };
   }
   body += `<section class="card">
-    <div class="row-between baseline"><h2 class="h-card fs14">Zmierzone przez wagę</h2><span class="muted fs12">${relDay(full.ts, now).toLowerCase()} ${hm(full.ts)} · pełny pomiar</span></div>
+    <div class="row-between baseline"><h2 class="h-card fs14">Zmierzone przez wagę</h2><span class="muted fs12">${relDay(full.ts, now).toLowerCase()} ${hm(full.ts)} · ${C.complete(full) ? 'pełny pomiar' : 'pomiar częściowy'}</span></div>
     <dl class="kv mono-v">
       <div><dt>Masa</dt><dd>${W(full.kg)} ${U()}</dd></div>
       <div><dt>Tętno</dt><dd>${full.bpm == null ? '—' : fmtInt(full.bpm) + ' bpm'}</dd></div>
@@ -478,8 +519,9 @@ function scrBramka() {
   const header = `<h1 class="title">Bramka ESP32</h1>${settingsBtn()}`;
   let body = '';
   const lastAny = st.ms[0];
-  const lastFull = st.ms.find(m => m.z50 != null);
+  const lastFull = st.ms.find(C.complete);
 
+  if (s.mode === 'script' && !configured()) return {header, body: setupCard()};
   if (dev) {
     const on = dev.online;
     body += `<section class="status ${on ? 'ok' : 'bad'}">${on ? ICON.okCircle() : ICON.wifiOff(32)}
@@ -504,10 +546,16 @@ function scrBramka() {
   const stale = lastAny && now - lastAny.ts > 36 * 3600000;
   body += `<section class="status neutral">${ICON.help()}
     <div><div class="fs22">Stan bramki nieznany</div>
-    <div class="fs14 o90">Firmware zapisuje tylko pomiary — bez heartbeatu i stanu kolejki.</div></div>
+    <div class="fs14 o90">Brak potwierdzonego kontaktu urządzenia w tym źródle.</div></div>
   </section>`;
+  const status = st.raw?.status;
+  if (status?.at && parseDate(status.at)) {
+    const at = parseDate(status.at);
+    const staleContact = now - at >= 18 * 3600000;
+    body = '<section class="status ' + (staleContact ? 'bad' : 'ok') + '"><div><h2 class="h-card">' + (staleContact ? 'Brak kontaktu od ' + duration(now - at) : 'Kontakt z ESP32 potwierdzony') + '</h2><div>' + numDate(at) + ' ' + hm(at) + ' · ' + esc(status.fw) + ' · Wi-Fi ' + esc(status.rssi) + ' dBm</div></div></section>';
+  }
   body += `<dl class="card kv tall">
-    <div><dt>Ostatni zapis w arkuszu</dt><dd>${lastAny ? relDay(lastAny.ts, now).toLowerCase() + ' ' + hm(lastAny.ts) : '—'}</dd></div>
+    <div><dt>Ostatnie ważenie</dt><dd>${lastAny ? relDay(lastAny.ts, now).toLowerCase() + ' ' + hm(lastAny.ts) : '—'}</dd></div>
     <div><dt>Ostatni pełny pomiar (BIA)</dt><dd>${lastFull ? relDay(lastFull.ts, now).toLowerCase() + ' ' + hm(lastFull.ts) : '—'}</dd></div>
     <div><dt>Pomiary w arkuszu</dt><dd>${st.ms.length}</dd></div>
     <div><dt>${s.mode === 'file' ? 'Plik wczytany' : 'Odczyt arkusza'}</dt><dd>${st.sync.at ? relDay(st.sync.at, now).toLowerCase() + ' ' + hm(st.sync.at) : '—'}${st.sync.error ? ' · błąd' : ''}</dd></div>
@@ -516,8 +564,8 @@ function scrBramka() {
   if (s.mode === 'script' && s.sheetUrl && s.token) {
     body += `<button type="button" class="btn filled" data-act="refresh" ${st.sync.loading ? 'disabled' : ''}>${ICON.sync(18)}${st.sync.loading ? 'Odświeżanie…' : 'Odśwież teraz'}</button>`;
   }
-  if (stale || !lastAny) body += checkList(['Zasilanie USB bramki ESP32.', 'Waga i płytka w zasięgu domowego Wi-Fi 2,4 GHz.', 'Ważenie boso, do zakończenia pomiaru na wyświetlaczu.']);
-  body += `<p class="muted fs12">Heartbeat, kolejka i siła sygnału pojawią się tu, gdy bramka zacznie je raportować (np. osobna zakładka „Bramka” w arkuszu).</p>`;
+  if (stale || !lastAny) body += checkList(['Zasilanie USB bramki ESP32.', 'Waga w zasięgu Bluetooth płytki, a ESP32 w zasięgu Wi-Fi.', 'Ważenie boso, do zakończenia pomiaru na wyświetlaczu.']);
+  body += `<p class="muted fs12">Ostatni kontakt pochodzi z serwera. Ważenie ma osobny czas nadany przez wagę.</p>`;
   return { header, body };
 }
 
@@ -646,6 +694,7 @@ const ACTIONS = {
   unit: el => { saveSettings({ unit: el.dataset.v }); render(); },
   theme: el => { saveSettings({ theme: el.dataset.v }); render(); },
   mode: el => {
+    ++loadVersion;
     saveSettings({ mode: el.dataset.v });
     st.raw = null; st.ui.msg = null; st.ui.tokenHash = null;
     st.sync = { at: null, error: null, loading: false };
@@ -654,6 +703,7 @@ const ACTIONS = {
   },
   refresh: () => loadData(),
   forget: () => {
+    ++loadVersion;
     saveSettings({ token: '' });
     S.clearCache();
     st.raw = null; st.ui.tokenHash = null; st.ui.msg = null; st.ui.pwMsg = null;
@@ -721,6 +771,7 @@ document.addEventListener('change', async e => {
   let v = el.value;
   if (['goalKg', 'startKg', 'heightCm', 'refreshMin'].includes(key)) v = v === '' ? null : Number(String(v).replace(',', '.'));
   if (key === 'sheetUrl' || key === 'token') v = String(v).trim();
+  if (key === 'sheetUrl' && v !== st.settings.sheetUrl) { ACTIONS.forget(); }
   saveSettings({ [key]: v });
   if (key === 'scenario') return loadData();
   if (key === 'refreshMin') schedule();

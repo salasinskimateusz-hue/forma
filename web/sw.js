@@ -1,6 +1,6 @@
 // Service worker: powłoka aplikacji działa offline; dane z Apps Script zawsze idą do sieci
 // (ostatnia odpowiedź jest zapisana przez aplikację w localStorage).
-const CACHE = 'forma-v4';
+const CACHE = 'forma-v5';
 const SHELL = [
   './', './index.html', './manifest.webmanifest', './css/app.css',
   './js/app.js', './js/util.js', './js/calc.js', './js/charts.js', './js/data.js', './js/demo.js', './js/store.js', './js/icons.js',
@@ -12,7 +12,7 @@ self.addEventListener('install', e => {
 });
 
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('forma-') && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
 self.addEventListener('fetch', e => {

@@ -44,7 +44,7 @@ export function parseTables(table, profileRows, opts = {}) {
   const iKg = pick(H, h => /^(masa|waga|weight)/.test(h) && !/mięś|mies|musc/.test(h), 1);
   const iId = pick(H, h => /\bid\b|identyfikator/.test(h), 2);
   const iBpm = pick(H, h => /tętno|tetno|bpm|puls|heart/.test(h), 3);
-  const i50 = pick(H, h => /50\s*khz/.test(h), 4);
+  const i50 = pick(H, h => /\b50\s*khz/.test(h), 4);
   const i250 = pick(H, h => /250\s*khz/.test(h), 5);
   const iFat = pick(H, h => /tłuszcz|tluszcz|\bfat\b/.test(h), 6);
   const iMus = pick(H, h => /mięś|mies|musc/.test(h), 7);
@@ -66,7 +66,7 @@ export function parseTables(table, profileRows, opts = {}) {
     const m = {
       id: id || 'row-' + ts.getTime(),
       ts, kg,
-      profile: !pm || Number(pm[1]) === wp ? name : 'unknown',
+      profile: pm && Number(pm[1]) === wp ? name : 'unknown',
       incomplete: kg == null,
       note: null,
       bpm: pos(r[iBpm]), z50: pos(r[i50]), z250: pos(r[i250]),
@@ -95,9 +95,10 @@ export function parseTables(table, profileRows, opts = {}) {
 // ---------- Apps Script (Odczyt.gs) ----------
 
 export async function fetchSheet(url, token) {
-  const u = url.trim() + (url.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(token.trim());
+  const u = new URL(url.trim());
+  if (u.origin !== 'https://script.google.com' || !/^\/macros\/s\/[\w-]+\/exec$/.test(u.pathname) || u.search || u.hash) throw new Error('niepoprawny adres Apps Script');
   let res;
-  try { res = await fetch(u, { redirect: 'follow', cache: 'no-store' }); }
+  try { res = await fetch(u, { method: 'POST', body: JSON.stringify({ action: 'read', token: token.trim() }), redirect: 'follow', cache: 'no-store' }); }
   catch { throw new Error('brak połączenia z Apps Script'); }
   if (!res.ok) throw new Error('HTTP ' + res.status);
   let j;
@@ -114,7 +115,7 @@ export async function fetchSheet(url, token) {
 
 /** Odpowiedź Odczyt.gs → tabele jak w arkuszu. */
 export function fromScriptJson(j) {
-  return { table: [j.pomiary.headers, ...j.pomiary.rows], profile: j.profil || [] };
+  return { table: [j.pomiary.headers, ...j.pomiary.rows], profile: j.profil || [], status: j.status || null, training: j.training || [], girths: j.girths || [] };
 }
 
 /** Hasło → token wysyłany do Odczyt.gs. Skrypt trzyma tylko SHA-256 tego tokenu. */

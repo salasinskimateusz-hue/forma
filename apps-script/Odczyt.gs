@@ -1,6 +1,6 @@
 /**
- * FORMA — odczyt arkusza dla aplikacji (GET z hasłem).
- * Kod.gs (zapis z ESP32) zostaje bez zmian. Korzysta ze stałej SHEET_ID z Kod.gs.
+ * FORMA — odczyt arkusza dla aplikacji (POST z hasłem).
+ * Kod.gs kieruje żądanie odczytu do readForma_. Korzysta ze stałej SHEET_ID z Kod.gs.
  *
  * Aplikacja wysyła token = SHA-256('forma:' + hasło); tu trzymamy tylko SHA-256 tego tokenu.
  * Zmiana hasła: aplikacja › Ustawienia › Zaawansowane › „Pokaż skrót hasła”, wklej poniżej i wdróż nową wersję.
@@ -8,33 +8,38 @@
  */
 const READ_TOKEN_HASH = 'WKLEJ_TUTAJ_SKROT_Z_APLIKACJI';
 
-function doGet(e) {
-  const cache = CacheService.getScriptCache();
-  const fails = Number(cache.get('odczyt_bledy') || 0);
-  if (fails >= 30) return odczytJson_({ ok: false, error: 'LOCKED' });
+function doGet() { return odczytJson_({ok:false, error:'POST_REQUIRED'}); }
 
-  const token = e && e.parameter && e.parameter.token;
-  const ok = typeof token === 'string' && /^[0-9a-f]{64}$/.test(token) &&
+function readForma_(token) {
+  const valid = typeof token === 'string' && /^[0-9a-f]{64}$/.test(token) &&
     Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, token)
       .map(b => (b & 255).toString(16).padStart(2, '0')).join('') === READ_TOKEN_HASH;
-  if (!ok) {
-    cache.put('odczyt_bledy', String(fails + 1), 3600);
-    return odczytJson_({ ok: false, error: 'DENIED' });
+  if (!valid) {
+    const cache = CacheService.getScriptCache();
+    const failures = Number(cache.get('odczyt_bledy') || 0);
+    if (failures >= 30) return odczytJson_({ok:false, error:'LOCKED'});
+    cache.put('odczyt_bledy', String(failures + 1), 3600);
+    return odczytJson_({ok:false, error:'DENIED'});
   }
-
   const ss = SpreadsheetApp.openById(SHEET_ID);
-  const pom = ss.getSheetByName('Pomiary').getDataRange().getValues();
-  const prof = ss.getSheetByName('Profil');
-  return odczytJson_({
-    ok: true,
-    v: 1,
-    generated: new Date().toISOString(),
-    timeZone: ss.getSpreadsheetTimeZone(),
-    pomiary: { headers: pom[0].map(String), rows: pom.slice(1).filter(r => r[0] !== '' && r[0] !== null) },
-    profil: prof ? prof.getDataRange().getValues() : [],
-  });
+  const rows = name => ss.getSheetByName(name)?.getDataRange().getValues() || [];
+  const [headers,...pomiary] = rows('Pomiary');
+  const status = rows('Bramka')[1];
+  const girths = rows('Obwody').slice(1).map(r => ({date:r[0], waist:r[5], abdomen:r[6]}));
+  const training = {};
+  for (const [date,,routine,exercise,,weight,reps] of rows('Serie GymRun').slice(1)) {
+    if (!date || !exercise) continue;
+    const day = date instanceof Date ? Utilities.formatDate(date,ss.getSpreadsheetTimeZone(),'yyyy-MM-dd') : String(date);
+    const group = training[day] || (training[day] = {date:day, sets:0, routines:[], exercises:[]});
+    group.sets++;
+    if (!group.routines.includes(routine)) group.routines.push(routine);
+    if (!group.exercises.includes(exercise)) group.exercises.push(exercise);
+  }
+  return odczytJson_({ok:true,v:2,generated:new Date(),timeZone:ss.getSpreadsheetTimeZone(),
+    pomiary:{headers, rows:pomiary.filter(r => r[0])}, profil:rows('Profil'),
+    status:status?.[0] ? {at:status[0],fw:status[1],rssi:status[2]} : null,
+    training:Object.values(training).sort((a,b)=>a.date.localeCompare(b.date)), girths});
 }
-
 function odczytJson_(o) {
   return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
 }

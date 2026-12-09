@@ -26,12 +26,12 @@ Adres wdrożenia jest wpisany w `web/js/store.js` (`SHEET_URL`). Bez hasła skry
 
 1. Na każdym urządzeniu: otwórz aplikację i wpisz hasło raz — urządzenie je zapamięta.
 2. Zmiana hasła: Ustawienia › Zaawansowane › **Nowe hasło** › **Pokaż skrót nowego hasła**.
-   Wklej skrót w `READ_TOKEN_HASH` w `Odczyt.gs` (projekt Apps Script obok `Kod.gs`, który zostaje bez zmian).
+   Wklej skrót w `READ_TOKEN_HASH` w `Odczyt.gs` (projekt Apps Script obok `Kod.gs`, który obsługuje pomiary, heartbeat i przekazuje odczyt do `readForma_`).
 3. Wdróż › Zarządzaj wdrożeniami › edytuj obecne wdrożenie › Wersja: **Nowa wersja** › Wdróż.
    Adres `…/exec` się nie zmienia, więc ESP32 dalej zapisuje bez zmian.
 
 Aplikacja wysyła `SHA-256('forma:' + hasło)`, a skrypt trzyma tylko skrót tej wartości. Po 30 błędnych
-próbach w ciągu godziny odczyt jest blokowany na godzinę. Hasło pozwala tylko czytać arkusz; zapis z ESP32
+próbach w ciągu godziny kolejne nieprawidłowe próby otrzymują komunikat o blokadzie. Hasło pozwala tylko czytać arkusz; zapis z ESP32
 ma osobny token.
 
 ## Co aplikacja liczy
@@ -45,6 +45,12 @@ ma osobny token.
 
 Cel (masa docelowa, start) ustawiasz w aplikacji; zapisuje się lokalnie na urządzeniu.
 
+## Bramka, obwody i treningi
+
+Bramka wysyła kontakt po uruchomieniu i co 6 godzin bez potwierdzonego zapisu. Brak kontaktu przez 18 godzin jest widoczny w zakładce Bramka. Czas przyjęcia nadaje Google. Wspólny skoroszyt zawiera zakładki Pomiary, Profil, Bramka, Obwody i Serie GymRun. Widok Trendy pokazuje liczbę dni treningowych, serie i talię w wybranym okresie. Błędne przypisanie ważenia można skorygować w Historii. Ręczne korekty w aplikacji są lokalne dla przeglądarki.
+
+Testy regresji uruchom poleceniem `node tests/audit.mjs`.
+
 ## Struktura
 
 ```
@@ -55,7 +61,7 @@ web/
   js/calc.js                                obliczenia (średnie, tempo, stagnacja, prognoza, BMI, BMR, model Xiaomi)
   js/data.js                                Apps Script, import .xlsx, mapowanie kolumn arkusza
   js/charts.js, demo.js, store.js, icons.js, util.js
-apps-script/Odczyt.gs                       punkt odczytu arkusza (GET z hasłem)
+apps-script/Odczyt.gs                       punkt odczytu arkusza (POST z hasłem)
 serve.ps1                                   lokalny serwer
 ```
 
