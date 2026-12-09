@@ -413,20 +413,15 @@ function scrSklad() {
   const now = new Date();
   const header = `<h1 class="title">Skład ciała</h1>${settingsBtn()}`;
   if (!configured()) return { header, body: banners() + setupCard() };
-  let body = `<div class="warn-box">${ICON.info()}
-    <div class="fs13"><strong class="warn-title">Estymacja, nie pomiar medyczny</strong><span class="muted">Tłuszcz i mięśnie są wyliczane z impedancji. Różnice wobec DEXA mogą sięgać kilku punktów procentowych — patrz na trend, nie na pojedynczą wartość.</span></div>
-  </div>`;
+  let body = '';
   const full = st.ms.find(m => m.mine && !m.incomplete && m.z50 != null);
   if (!full) {
     return { header, body: body + `<section class="card center"><p class="muted">Brak pełnego pomiaru z impedancją. Stań na wadze boso, na suchych elektrodach, do końca pomiaru.</p></section>` };
   }
-  const isToday = daysBetween(full.ts, now) === 0;
   body += `<section class="card">
     <div class="row-between baseline"><h2 class="h-card fs14">Zmierzone przez wagę</h2><span class="muted fs12">${relDay(full.ts, now).toLowerCase()} ${hm(full.ts)} · pełny pomiar</span></div>
     <dl class="kv mono-v">
       <div><dt>Masa</dt><dd>${W(full.kg)} ${U()}</dd></div>
-      <div><dt>Impedancja 50 kHz</dt><dd>${fmt(full.z50)} Ω</dd></div>
-      <div><dt>Impedancja 250 kHz</dt><dd>${full.z250 == null ? '—' : fmt(full.z250) + ' Ω'}</dd></div>
       <div><dt>Tętno</dt><dd>${full.bpm == null ? '—' : fmtInt(full.bpm) + ' bpm'}</dd></div>
     </dl>
   </section>`;
@@ -471,13 +466,6 @@ function scrSklad() {
       <div><dt>Spoczynkowy wydatek energii</dt><dd>${kcal == null ? '—' : '≈ ' + fmtInt(Math.round(kcal / 10) * 10) + ' kcal/dobę'}</dd></div>
     </dl>
     ${missing.length ? `<p class="muted fs12 mt6">Uzupełnij ${missing.join(', ')} w <a class="link" href="#/ustawienia">Ustawieniach</a>, by policzyć wszystkie wskaźniki.</p>` : '<p class="muted fs12 mt6">Wydatek energii: wzór Mifflina–St Jeora.</p>'}
-  </section>`;
-
-  const method = st.raw?.profile?.method;
-  body += `<section class="mono-note">
-    <div>Algorytm: ${esc(method || 'model Xiaomi Home S400')}${full.estSource === 'app' ? ' (przeliczone w aplikacji)' : ''}</div>
-    <div>Wejście: masa, Z50, Z250, wzrost ${bp.heightCm ? fmtInt(bp.heightCm) + ' cm' : '—'}, wiek i płeć z profilu ${esc(st.active)}</div>
-    <div>Pomiar: ${numDate(full.ts)} ${hm(full.ts)}${isToday ? '' : ' · ' + relDay(full.ts, now).toLowerCase()}</div>
   </section>`;
   return { header, body };
 }

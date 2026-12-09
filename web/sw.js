@@ -1,6 +1,6 @@
 // Service worker: powłoka aplikacji działa offline; dane z Apps Script zawsze idą do sieci
 // (ostatnia odpowiedź jest zapisana przez aplikację w localStorage).
-const CACHE = 'forma-v3';
+const CACHE = 'forma-v4';
 const SHELL = [
   './', './index.html', './manifest.webmanifest', './css/app.css',
   './js/app.js', './js/util.js', './js/calc.js', './js/charts.js', './js/data.js', './js/demo.js', './js/store.js', './js/icons.js',
