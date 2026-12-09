@@ -1,6 +1,6 @@
 // Service worker: powłoka aplikacji działa offline; dane z Apps Script zawsze idą do sieci
 // (ostatnia odpowiedź jest zapisana przez aplikację w localStorage).
-const CACHE = 'forma-v5';
+const CACHE = 'forma-v6';
 const SHELL = [
   './', './index.html', './manifest.webmanifest', './css/app.css',
   './js/app.js', './js/util.js', './js/calc.js', './js/charts.js', './js/data.js', './js/demo.js', './js/store.js', './js/icons.js',
@@ -24,7 +24,7 @@ self.addEventListener('fetch', e => {
   if (url.origin !== location.origin && !isFont) return;
   // Sieć najpierw (świeży kod po aktualizacji), pamięć podręczna, gdy brak sieci.
   e.respondWith(
-    fetch(req).then(res => {
+    fetch(req, url.origin === location.origin ? {cache:'no-cache'} : {}).then(res => {
       if (res.ok || res.type === 'opaque') { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); }
       return res;
     }).catch(() => caches.match(req, { ignoreSearch: true }).then(r => r || caches.match('./index.html')))
