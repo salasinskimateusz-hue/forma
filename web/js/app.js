@@ -1,3 +1,4 @@
+import { explore } from './explore.js';
 // FORMA — aplikacja: stan, routing (#/ekran), ekrany według mockupu „Waga S400”.
 import { ICON } from './icons.js';
 import {
@@ -22,7 +23,7 @@ const st = {
   daily: [],
   active: 'Ja',
   sync: { at: null, error: null, loading: false },
-  ui: { hist: 'all', histDays: 30, range: 30, tokenHash: null, msg: null, pwMsg: null },
+  ui: { hist: 'all', histDays: 30, range: 365, tokenHash: null, msg: null, pwMsg: null },
 };
 
 const $ = s => document.querySelector(s);
@@ -364,45 +365,18 @@ function scrHistoria() {
 }
 
 // ---------- Trendy ----------
-function trainingAndWaist(now, startT) {
-  const inRange = value => {
-    const date = parseDate(value);
-    return date && date >= startT && date <= now;
-  };
-  const days = (st.raw.training || []).filter(d => inRange(d.date));
-  const girths = (st.raw.girths || []).filter(g => inRange(g.date) && g.waist > 0)
-    .sort((a,b) => parseDate(a.date) - parseDate(b.date));
-  if (!st.raw.training?.length && !st.raw.girths?.length) return '';
-  const latest = days.at(-1), waist = girths.at(-1);
-  const count = days.reduce((sum,d) => sum + d.sets, 0);
-  let html = '<section class="card"><h2 class="h-card">Treningi siłowe</h2>';
-  html += '<p class="fs18">' + days.length + ' dni treningowych · ' + count + ' serii</p>';
-  if (latest) html += '<p class="muted fs13">Ostatni trening ' + numDate(parseDate(latest.date)) +
-    ' · ' + latest.routines.map(esc).join(', ') + ' · ' + latest.sets + ' serii</p>';
-  if (days.length > 1) {
-    const points = days.map(d => ({t:parseDate(d.date).getTime(), v:d.sets}));
-    html += chart({start:startT,end:now.getTime(),points,ma:[],h:130,aria:'Serie w dniach treningowych'});
-  }
-  html += '</section><section class="card"><h2 class="h-card">Obwód talii</h2>';
-  if (!waist) return html + '<p class="muted">Brak pomiarów talii w tym okresie.</p></section>';
-  html += '<p class="fs18">' + fmt(waist.waist) + ' cm · ' + numDate(parseDate(waist.date)) + '</p>';
-  if (girths.length > 1) {
-    const points = girths.map(g => ({t:parseDate(g.date).getTime(),v:Number(g.waist)}));
-    html += chart({start:startT,end:now.getTime(),points,ma:[],h:130,aria:'Pomiary talii w centymetrach'});
-  }
-  return html + '</section>';
-}
 function scrTrendy() {
   const now = new Date();
   const header = `<h1 class="title">Trendy</h1>${settingsBtn()}`;
   if (!configured()) return { header, body: banners() + setupCard() };
   const r = st.ui.range;
-  const segHtml = seg([[7, '7 dni'], [30, '30 dni'], [90, '90 dni'], [365, 'Rok']], 'range', r, 'Zakres');
+  const segHtml = seg([[7, '7 dni'], [30, '30 dni'], [90, '90 dni'], [365, 'Rok'], [0,'Całość']], 'range', r, 'Zakres');
   const maW = r === 365 ? 30 : 7;
   const maLabel = maW === 30 ? 'średnia 30-dniowa' : 'średnia 7-dniowa';
   const today = startOfDay(now).getTime();
-  const startT = today - (r - 1) * DAY;
-  const activity = trainingAndWaist(now, startT);
+  const available = [...(st.raw.training||[]), ...(st.raw.girths||[])].map(d=>Date.parse(String(d.date).slice(0,10)+'T00:00:00')).filter(Number.isFinite);
+  const startT = r ? today - (r - 1) * DAY : Math.min(today,...available,...st.daily.map(d=>+d.date));
+  const activity = explore(st.raw,st.daily,st.ms,st.ui,startT,+now);
   const maAll = C.rollingMean(st.daily, maW);
   const idx = st.daily.map((_, i) => i).filter(i => st.daily[i].date.getTime() >= startT);
   if (idx.length < 2) {
@@ -411,7 +385,7 @@ function scrTrendy() {
   const pts = idx.map(i => ({ t: st.daily[i].date.getTime(), v: st.daily[i].kg * f() }));
   const ma = idx.map(i => ({ t: st.daily[i].date.getTime(), v: maAll[i] * f() }));
   const change = (maAll[idx[idx.length - 1]] - maAll[idx[0]]);
-  const tempo = C.slopePerWeek(st.daily, now, r);
+  const tempo = C.slopePerWeek(st.daily, now, r || Math.ceil((today-startT)/DAY)+1);
   const kgs = idx.map(i => st.daily[i].kg);
   const stag = C.stagnation(st.daily);
   const lbl = d => r === 365 ? MON[d.getMonth()] + ' ' + d.getFullYear() : shortDate(d);
@@ -686,6 +660,11 @@ function saveSettings(patch) {
 }
 
 const ACTIONS = {
+  series: el => {
+    const current=st.ui.series || ['kg','waist','abdomen'], key=el.dataset.v;
+    st.ui.series=current.includes(key)?current.filter(k=>k!==key):[...current.slice(-3),key];
+    render();
+  },
   range: el => { st.ui.range = Number(el.dataset.v); render(); },
   hist: el => { st.ui.hist = el.dataset.v; render(); },
   more: () => { st.ui.histDays += 30; render(); },
@@ -752,6 +731,11 @@ document.addEventListener('click', e => {
 
 document.addEventListener('change', async e => {
   const el = e.target;
+  if (el.dataset.explore) {
+    if (el.dataset.explore === 'exercise') { st.ui.exercise=el.value; st.ui.load=null; }
+    else st.ui.load=Number(el.value);
+    render(); return;
+  }
   if (el.dataset.actChange === 'import' && el.files?.[0]) {
     const file = el.files[0];
     try {
