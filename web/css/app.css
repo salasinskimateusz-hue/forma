@@ -269,3 +269,54 @@ dialog::backdrop { background: rgb(0 0 0 / .4); }
   .seg button { padding-inline: 3px; min-width: 0; }
   .waist-pair { gap: 10px; }
 }
+
+/* Widok pomiarów: jedna miara i osobny zakres dat. */
+[data-screen="pomiary"] {
+  --measure-line: #7054ae; --measure-bed: #f0eef5; --measure-rule: #c9c5d0;
+  --measure-pill: #e8e7eb; --measure-selected: #302d37; --measure-selected-text: #fff;
+  --measure-frame: #809959;
+}
+[data-theme="dark"] [data-screen="pomiary"] {
+  --measure-line: #b19be8; --measure-bed: #2e2e30; --measure-rule: #555559;
+  --measure-pill: #343436; --measure-selected: #eae8ed; --measure-selected-text: #201f22;
+  --measure-frame: #c5e99f; background: #202022;
+}
+[data-screen="pomiary"] .top {
+  display: grid; grid-template-columns: 44px 1fr 44px; padding-inline: 8px;
+  color: #172512; background: #c7e9a7; border-radius: 0 0 19px 19px;
+}
+[data-screen="pomiary"] .title { grid-column: 2; text-align: center; font-size: 21px; font-weight: 700; }
+[data-screen="pomiary"] .top .icon-btn { width: 44px; color: #344a2c; }
+.measurements-view { min-width: 0; padding-top: 16px; }
+.measure-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.measure-pills + .measure-pills { margin-top: 23px; }
+.measure-pills button {
+  padding: 8px 12px; min-height: 36px; border: 0; border-radius: 22px;
+  background: var(--measure-pill); color: var(--on); font-size: 14px; line-height: 20px;
+}
+.measure-pills button[aria-pressed="true"] { background: var(--measure-selected); color: var(--measure-selected-text); font-weight: 500; }
+.measurement-figure { margin: 24px 0 18px; }
+.measurement-figure svg { width: 100%; height: auto; display: block; overflow: visible; font: 13px Roboto, system-ui, sans-serif; }
+.measurement-figure svg text { fill: var(--onv); font-variant-numeric: tabular-nums; }
+.measurement-surface { fill: var(--measure-bed); }
+.measurement-grid { fill: none; stroke: var(--measure-rule); stroke-width: .8; }
+.measurement-result, .measurement-gap { stroke: var(--measure-line); stroke-width: 3; fill: none; stroke-linejoin: round; stroke-linecap: round; }
+.measurement-gap { stroke-dasharray: 4 5; stroke-width: 2; }
+.measurement-goal { stroke: var(--on); stroke-width: 1.5; }
+.measurement-end { stroke: var(--measure-line); stroke-width: 3.8; fill: var(--measure-bed); }
+.measurement-figure figcaption { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px 15px; color: var(--onv); font-size: 12px; margin: 4px 4px 0; }
+.m-key { display: inline-flex; align-items: center; gap: 6px; }
+.m-key::before { content: ''; width: 14px; border-top: 4px solid var(--measure-line); border-radius: 1px; }
+.goal-key::before { border-top: 2px solid var(--on); }
+.gap-key::before { border-top: 2px dashed var(--measure-line); }
+.measurement-summary { padding: 13px 15px; border: 1.5px solid var(--measure-frame); border-radius: 10px; font-size: 16px; }
+.measurement-summary small { display: block; margin-top: 4px; color: var(--onv); font-size: 13px; }
+.measurements-table { border-collapse: collapse; width: 100%; margin-top: 18px; font-size: 14px; font-variant-numeric: tabular-nums; }
+.measurements-table td, .measurements-table th { padding: 10px 4px; text-align: right; border-bottom: 1px solid var(--div); }
+.measurements-table th { color: var(--onv); font-size: 12px; font-weight: 500; }
+.measurements-table :is(td,th):first-child { text-align: left; }
+.measurement-dates { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.measurement-dates label { display: grid; gap: 4px; min-width: 0; flex: 1 1 112px; font-size: 13px; color: var(--onv); }
+.measurement-dates input { min-width: 0; width: 100%; min-height: 40px; padding: 4px 6px; border: 1px solid var(--ov); border-radius: 6px; background: var(--bg); }
+.measurement-dates button { background: var(--measure-pill); color: var(--on); }
+.measurement-empty { margin: 24px 0; color: var(--onv); }

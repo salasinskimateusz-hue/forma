@@ -1,4 +1,5 @@
 import { explore, compositionRows } from './explore.js';
+import { measurementHistory, measurementsView } from './measurements.js';
 import { calendarDate } from './volume.js';
 // FORMA — aplikacja: stan, routing (#/ekran), ekrany według mockupu „Waga S400”.
 import { ICON } from './icons.js';
@@ -278,7 +279,7 @@ function scrPulpit() {
   if (idx.length >= 2) {
     const stagFrom = stag ? Math.max(stag.since.getTime(), startT) : null;
     body += `<section class="card">
-      <div class="row-between"><h2 class="h-card">Trend 30 dni</h2><a class="link" href="#/trendy">Więcej</a></div>
+      <div class="row-between"><h2 class="h-card">Trend 30 dni</h2><a class="link" href="#/pomiary">Pomiary ciała</a></div>
       ${chart({
         w: 326, h: 96, pad: { l: 6, r: 6, t: 6, b: 6 }, axis: false, dot: 4, maW: 2.5,
         start: startT, end: today,
@@ -425,23 +426,23 @@ function scrTrendy() {
 }
 
 // ---------- Skład ciała ----------
-function scrSklad() {
-  const header = `<h1 class="title">Skład ciała</h1>${settingsBtn()}`;
+function scrPomiary() {
+  const header = `<h1 class="title">Pomiary ciała</h1>${settingsBtn()}`;
   if (!configured()) return { header, body: banners() + setupCard() };
-  let body = '';
+  const bp = bodyProfile();
+  const rows = measurementHistory(st.raw.girths || [], st.daily, st.ms, bp.heightCm);
+  let body = measurementsView({rows, ui:st.ui, goalKg:goal().goalKg, weightFactor:f(), weightUnit:U(), height:bp.heightCm});
   const full = st.ms.find(m => m.valid && C.complete(m)) || st.ms.find(m => m.valid && m.z50);
   if (!full) {
-    return { header, body: body + `<section class="card center"><p class="muted">Brak pełnego pomiaru z impedancją. Stań na wadze boso, na suchych elektrodach, do końca pomiaru.</p></section>` };
+    return { header, body };
   }
   const fatKg = full.fatPct != null ? full.fatPct / 100 * full.kg : null;
-  body += `<section class="trend-panel"><h2 class="h-card">Skład ciała z S400</h2>
+  body += `<details class="trend-panel secondary-panel" data-keep="lastReading"><summary>Ostatni odczyt składu ciała z S400</summary>
     <p class="trend-note">${numDate(full.ts)} · ${hm(full.ts)} · wartości szacowane</p>
-    ${compositionRows(full, W(full.muscleKg) + ' ' + U())}</section>
-    <section class="trend-panel"><h2 class="h-card">Zmierzone przez wagę</h2>
+    ${compositionRows(full, W(full.muscleKg) + ' ' + U())}
     <dl class="kv"><div><dt>Masa</dt><dd>${W(full.kg)} ${U()}</dd></div>
-    <div><dt>Tętno</dt><dd>${full.bpm == null ? '—' : fmtInt(full.bpm) + ' bpm'}</dd></div></dl></section>`;
+    <div><dt>Tętno</dt><dd>${full.bpm == null ? '—' : fmtInt(full.bpm) + ' bpm'}</dd></div></dl></details>`;
 
-  const bp = bodyProfile();
   const age = C.ageAt(bp.birthDate, full.ts);
   const b = C.bmi(full.kg, bp.heightCm);
   const ffm = fatKg != null ? full.kg - fatKg : null;
@@ -606,9 +607,9 @@ function field(label, fromSheet, sheetVal, input) {
 }
 
 // ---------- Render ----------
-const NAV = [['pulpit', 'Pulpit', ICON.home], ['historia', 'Historia', ICON.list], ['trendy', 'Trendy', ICON.trend], ['sklad', 'Skład', ICON.body], ['bramka', 'Bramka', ICON.chip]];
-const SCREENS = { pulpit: scrPulpit, historia: scrHistoria, trendy: scrTrendy, sklad: scrSklad, bramka: scrBramka, ustawienia: scrUstawienia };
-const TITLES = { pulpit: 'Pulpit', historia: 'Historia', trendy: 'Trendy', sklad: 'Skład ciała', bramka: 'Bramka ESP32', ustawienia: 'Ustawienia' };
+const NAV = [['pulpit', 'Pulpit', ICON.home], ['historia', 'Historia', ICON.list], ['trendy', 'Trendy', ICON.trend], ['pomiary', 'Pomiary', ICON.body], ['bramka', 'Bramka', ICON.chip]];
+const SCREENS = { pulpit: scrPulpit, historia: scrHistoria, trendy: scrTrendy, pomiary: scrPomiary, bramka: scrBramka, ustawienia: scrUstawienia };
+const TITLES = { pulpit: 'Pulpit', historia: 'Historia', trendy: 'Trendy', pomiary: 'Pomiary ciała', bramka: 'Bramka ESP32', ustawienia: 'Ustawienia' };
 
 function applyTheme() {
   const t = st.settings.theme;
@@ -620,6 +621,7 @@ function applyTheme() {
 let lastRoute = null;
 function render() {
   let r = route();
+  if (r === 'sklad') r = 'pomiary';
   if (!SCREENS[r]) r = 'pulpit';
   applyTheme();
   if (!st.raw && st.settings.mode === 'demo') return;
@@ -627,6 +629,7 @@ function render() {
   const opened = sameRoute ? Array.from(document.querySelectorAll('details[data-keep][open]'), el => el.dataset.keep) : [];
   const active = sameRoute ? document.activeElement?.dataset : null;
   const scr = SCREENS[r]();
+  $('#app').dataset.screen = r;
   const nav = r === 'ustawienia' ? '' : `<nav class="nav" aria-label="Główna nawigacja">${NAV.map(([k, l, ic]) =>
     `<a href="#/${k}"${k === r ? ' aria-current="page"' : ''}><span class="ind">${ic()}</span><span class="lbl">${l}</span></a>`).join('')}</nav>`;
   $('#app').innerHTML = `<header class="top">${scr.header}</header><main class="main${scr.flush ? ' flush' : ''}${nav ? '' : ' no-nav'}">${scr.body}</main>${nav}`;
@@ -634,7 +637,7 @@ function render() {
     const disclosure = document.querySelector('details[data-keep="'+CSS.escape(id)+'"]');
     if (disclosure) disclosure.open = true;
   }
-  if (active?.explore || active?.act === 'volume' || active?.act === 'range') {
+  if (active?.explore || ['volume','range','bodyMetric','bodyPeriod'].includes(active?.act)) {
     const selector = active.explore ? '[data-explore="'+CSS.escape(active.explore)+'"]'
       : '[data-act="'+active.act+'"][data-v="'+CSS.escape(active.v)+'"]';
     document.querySelector(selector)?.focus({ preventScroll: true });
@@ -650,6 +653,9 @@ function saveSettings(patch) {
 }
 
 const ACTIONS = {
+  bodyMetric: el => { st.ui.bodyMetric = el.dataset.v; st.ui.bodyLimit = 20; render(); },
+  bodyPeriod: el => { st.ui.bodyPeriod = el.dataset.v; st.ui.bodyLimit = 20; render(); },
+  bodyMore: () => { st.ui.bodyLimit = (st.ui.bodyLimit || 20) + 30; render(); },
   volume: el => { st.ui.bucket = el.dataset.v; render(); },
   range: el => { st.ui.range = Number(el.dataset.v); st.ui.bucket = null; render(); },
   hist: el => { st.ui.hist = el.dataset.v; render(); },
@@ -775,6 +781,21 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
 
 // ---------- Hasło ----------
 document.addEventListener('submit', async e => {
+  const dates = e.target.closest('form[data-form="measureDates"]');
+  if (dates) {
+    e.preventDefault();
+    const {from, to} = dates.elements;
+    if (from.value > to.value) {
+      to.setCustomValidity('Data końcowa musi przypadać w dniu rozpoczęcia lub później.');
+      to.reportValidity();
+      to.setCustomValidity('');
+      return;
+    }
+    Object.assign(st.ui, {bodyFrom:from.value, bodyTo:to.value, bodyLimit:20});
+    render();
+    document.querySelector('[data-form="measureDates"] button')?.focus({preventScroll:true});
+    return;
+  }
   const nf = e.target.closest('form[data-form="newpw"]');
   if (nf) {                     // nowe hasło: zapisz tu i pokaż skrót do Odczyt.gs, bez odpytywania arkusza
     e.preventDefault();

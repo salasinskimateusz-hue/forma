@@ -119,7 +119,8 @@ function bodyHistory(rows, ui, start, end) {
   const visibleRows=rows.filter(r=>r[primary]>0 || (second && r[second]>0)).reverse();
   const latest=rows.filter(r=>r[primary]>0).at(-1);
   const value = (r,k) => r[k]>0 ? fmt(r[k])+' '+metrics[k][1] : '—';
-  return '<section class="trend-panel"><h2 class="h-card">Historia obwodów</h2>'+
+  return '<section class="trend-panel"><a class="link" href="#/pomiary">Zobacz wykresy masy i obwodów →</a>'+
+    '<details data-keep="bodyOverlay"><summary>Porównanie miar na jednym wykresie</summary>'+
     select('Pomiar','measure',choices,primary)+
     note('Ostatni pomiar · '+dateLabel(latest.date)+' · '+value(latest,primary))+
     (second || series[0].points.length>1 ? linesChart(display,unit,start,end) : note('Jeden pomiar w tym zakresie. Wybierz dłuższy okres, aby zobaczyć przebieg.'))+
@@ -129,7 +130,7 @@ function bodyHistory(rows, ui, start, end) {
     select('Drugi pomiar','compare',[['','Brak'],...choices.filter(([k])=>k!==primary)],second)+'</details>'+
     '<details data-keep="dates"><summary>Daty i wartości</summary><ul class="metric-list">'+visibleRows.map(r=>
       '<li><span>'+dateLabel(r.date)+(r.note?'<small>'+esc(r.note)+'</small>':'')+'</span><strong>'+
-      value(r,primary)+(second?'<small>'+value(r,second)+'</small>':'')+'</strong></li>').join('')+'</ul></details></section>';
+      value(r,primary)+(second?'<small>'+value(r,second)+'</small>':'')+'</strong></li>').join('')+'</ul></details></details></section>';
 }
 
 function exerciseHistory(days, ui, start, end) {

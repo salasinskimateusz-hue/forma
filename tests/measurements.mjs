@@ -1,0 +1,27 @@
+import assert from 'node:assert/strict';
+import { measurementHistory, measurementsView, monthStartKey } from '../web/js/measurements.js';
+const date = d => new Date(d+'T00:00:00');
+const now=date('2025-03-31');
+assert.equal(monthStartKey(now,1),'2025-02-28');
+assert.equal(monthStartKey(date('2024-03-31'),1),'2024-02-29');
+const girths = [{date:'2025-01-01',kg:74,hip:96}, {date:'2025-02-27T23:00:00Z',kg:73,hip:95}, {date:'2025-03-31',kg:71,hip:94}];
+const daily = [{date:now,kg:70}];
+const before = new Date(+now+6*3600000), after = new Date(+before+60000);
+const rows=measurementHistory(girths,daily,[{ts:after,valid:true,fatPct:22,muscleKg:54,waterPct:51},
+  {ts:before,valid:true,fatPct:21}, {ts:before,valid:false,waterPct:2}],175);
+assert.deepEqual(rows.map(r=>r.kg),[74,73,70]);
+assert.deepEqual([rows.at(-1).fatPct,rows.at(-1).muscleKg,rows.at(-1).waterPct],[21,54,51]);
+assert.equal(rows.at(-1).bmi,70/1.75**2);
+const view = (ui, extra={})=>measurementsView({rows,ui,now,height:175,...extra});
+const html=view({},{goalKg:65});
+assert.ok(html.includes('Cel · 65,0 kg') && html.includes('−4,0 kg') && !html.includes('NaN'));
+assert.ok(!view({bodyMetric:'hip'},{goalKg:65}).includes('goal-key'));
+const feb=view({bodyMetric:'hip',bodyPeriod:'custom',bodyFrom:'2025-02-28',bodyTo:'2025-02-28'});
+assert.ok(feb.includes('Jeden pomiar') && feb.includes('95,0 cm') && feb.includes('<td>−1,0</td>'));
+assert.equal((feb.match(/<time /g)||[]).length,1);
+assert.ok(view({bodyPeriod:'custom',bodyFrom:'2025-02-01',bodyTo:'2025-02-02'}).includes('Brak pomiarów'));
+assert.ok(view({bodyMetric:'fatPct'}).includes('Zmiana (p.p.)'));
+assert.ok(view({bodyMetric:'kg'},{weightFactor:2.20462,weightUnit:'lb'}).includes('−8,8 lb'));
+assert.ok(!view({}).includes('goal-key'));
+assert.ok(view({bodyPeriod:'1'}).includes('−3,0 kg'));
+console.log('OK: źródła i profil, BMI, zgodność dnia, końce miesięcy, jednostki, cel, zmiany i zakres własny.');
