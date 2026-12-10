@@ -294,6 +294,7 @@ dialog::backdrop { background: rgb(0 0 0 / .4); }
 .measurement-gap { stroke-dasharray: 4 5; stroke-width: 2; }
 .measurement-goal { stroke: var(--onv); stroke-width: 1.5; }
 .measurement-end { stroke: var(--pri); stroke-width: 3.8; fill: var(--c1); }
+.measurement-end.dense { stroke-width:.6; fill:var(--pri); }
 .measurement-figure figcaption { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px 15px; color: var(--onv); font-size: 12px; margin: 4px 4px 0; }
 .m-key { display: inline-flex; align-items: center; gap: 6px; }
 .m-key::before { content: ''; width: 14px; border-top: 4px solid var(--pri); border-radius: 1px; }
@@ -383,6 +384,11 @@ dialog::backdrop { background: rgb(0 0 0 / .4); }
 .work-caption { margin:14px 0 4px; }
 .exercise-number { justify-content:start; align-items:baseline; flex-wrap:wrap; gap:4px 10px; }
 .exercise-change { color:var(--pri); font-size:.86rem; font-weight:600; }
+.exercise-bar { position:absolute; bottom:0; transform:translateX(-50%); background:var(--pri); border-radius:3px 3px 0 0; pointer-events:none; }
+.exercise-bar.partial { background:var(--c1); border:2px dashed var(--pri); }
+.exercise-bar.active { outline:2px solid var(--onv); outline-offset:2px; }
+.timed-set { padding:5px 9px; background:var(--c2); border-radius:10px; }
+.work-card .work-segments + .work-segments { margin-top:8px; }
 .strength-chart { display:grid; grid-template-columns:minmax(0,1fr) max-content; column-gap:10px; row-gap:9px; margin:21px 0 12px; padding:0 2px 0 6px; }
 .strength-plot, .plot-scale { position:relative; height:clamp(148px,40vw,196px); }
 .strength-plot svg, .plot-grid { position:absolute; inset:0; width:100%; height:100%; overflow:visible; pointer-events:none; }

@@ -1,7 +1,7 @@
 import { dayKey, esc, numDate, numDateShort } from './util.js';
 import { calendarDate } from './volume.js';
 import { groups, nextTraining, shiftDay, weekHistory } from './training.js';
-import { exerciseChart, volumeChart } from './training-charts.js';
+import { exerciseChart, massText, volumeChart } from './training-charts.js';
 import { ICON } from './icons.js';
 
 const dateText=key=>numDateShort(calendarDate(key));
@@ -91,26 +91,34 @@ export function exerciseView({log,name,ui,plan,now=new Date(),formatWeight:w,fac
   const exercises=[...log.exercises.values()].sort((a,b)=>b.sessions.at(-1).key.localeCompare(a.sessions.at(-1).key)||a.name.localeCompare(b.name,'pl'));
   const ex=log.exercises.get(name)||exercises[0];
   if(!ex) return empty('Brak ćwiczeń w tym źródle danych.');
-  const field=Object.hasOwn(metrics,ui.metric)?ui.metric:'rm';
+  const choices=Object.entries(metrics).filter(([k])=>ex.sessions.some(s=>s[k]!=null));
+  if(ex.sessions.some(s=>s.seconds!=null)) choices.push(['seconds','Czas']);
+  if(!choices.length && ex.sessions.some(s=>s.reps!=null)) choices.push(['reps','Powtórzenia']);
+  const field=choices.some(([key])=>key===ui.metric)?ui.metric:(choices.find(([key])=>key==='tonnage')||choices[0]||[])[0];
   const count=[8,26,52].includes(ui.weeks)?ui.weeks:8;
-  const caption={rm:'Szacowany maks na jedno powtórzenie',load:'Największy ciężar',tonnage:count===8?'Tonaż treningu':count===26?'Tonaż tygodnia':'Tonaż miesiąca'}[field];
-  const explain=field==='tonnage'?'Suma ciężaru × powtórzenia z serii roboczych.':field==='rm'?'Szacunek z najlepszej serii 1–10 powtórzeń (wzór Epleya).':'Największe zapisane obciążenie w serii roboczej.';
-  const groupNote=count===8?'':(field==='tonnage'?' Suma':' Najlepszy wynik')+(count===26?' z każdego tygodnia.':' z każdego miesiąca.');
+  const canSum=['tonnage','seconds','reps'].includes(field) && count!==8;
+  const total=canSum && ui.exerciseMode==='total';
+  const period=count===26?'tygodnia':'miesiąca';
+  const caption={rm:'Szacowany maks na jedno powtórzenie',load:'Największy ciężar',tonnage:total?'Tonaż '+period:'Tonaż na dzień treningowy',seconds:total?'Czas ćwiczenia w okresie':'Czas ćwiczenia na dzień treningowy',reps:total?'Powtórzenia w okresie':'Powtórzenia na dzień treningowy'}[field];
+  const explain={tonnage:'Suma ciężaru × powtórzenia z serii roboczych.',rm:'Szacunek z najlepszej serii 1–10 powtórzeń (wzór Epleya).',load:'Największe obciążenie z serii roboczych.',seconds:'Łączny czas zarejestrowanych serii w sekundach.',reps:'Łączna liczba powtórzeń z serii roboczych.'}[field];
+  const chartUnit=field==='seconds'?'s':field==='reps'?'powt.':unit;
   const hist=ex.sessions.slice().reverse();
   function historyRow(s) {
     return '<div class="session-row"><div class="work-heading"><b>'+numDate(s.date)+'</b><span>'+(s.rm!=null?'1RM '+w(s.rm):'')+
       (s.prs.length?' <b class="pr-text">PR</b>':'')+'</span></div><div class="set-chips">'+
       s.sets.map(set=>'<button class="'+(set.warm?'warm':set.kg===s.heavy?.kg?'top-set':'')+'" data-act="toggleWarm" data-ex="'+esc(ex.name)+
         '" data-v="'+set.id+'" aria-pressed="'+!!set.warm+'" title="Oznacz lub odznacz rozgrzewkę">'+repPair(set,w)+(set.warm?' · rozgrz.':'')+'</button>').join('')+
-      (!s.sets.length?note('GymRun zapisał ćwiczenie bez par ciężar–powtórzenia.'):'')+'</div></div>';
+      s.times.map(t=>'<span class="timed-set">'+massText(t)+' s</span>').join('')+'</div></div>';
   }
   return '<div class="work-screen"><div class="exercise-chips" aria-label="Ćwiczenia">'+exercises.map(e=>'<a href="'+esc(exerciseUrl(e.name))+'"'+
     (e===ex?' aria-current="true"':'')+'>'+esc(e.name)+'</a>').join('')+'</div><section class="work-card">'+
-    switches(Object.entries(metrics),field,'exerciseMetric','Miara ćwiczenia')+'<p class="work-caption">'+caption+'</p>'+
-    exerciseChart(ex,field,count,now,ui.point,factor,unit)+
+    (choices.length>1?switches(choices,field,'exerciseMetric','Miara ćwiczenia'):'')+
+    (canSum?switches([['session','Na trening'],['total','Suma okresu']],total?'total':'session','exerciseMode','Sposób liczenia'):'')+
+    (field?'<p class="work-caption">'+caption+'</p>'+exerciseChart(ex,field,count,now,ui.point,['seconds','reps'].includes(field)?1:factor,chartUnit,total?'total':'session',log.days[0]?.date)+
     switches([[8,'8 tygodni'],[26,'6 mies.'],[52,'Rok']],count,'wkRange','Okres wykresu ćwiczenia')+
-    note(explain+groupNote)+'</section>'+
-    planCard(ex,plan,w)+recordGrid(ex,w)+'<section class="work-card">'+titleRow('Ostatnie treningi')+note('Dotknij serii, aby oznaczyć ją jako rozgrzewkę lub przywrócić do obliczeń.')+
+    note(explain):titleRow('Historia ćwiczenia')+note('Źródło potwierdza dni wykonania. Szczegóły serii są niedostępne w tym odczycie.'))+'</section>'+
+    (ex.sessions.some(s=>s.work.length)?planCard(ex,plan,w)+recordGrid(ex,w):'')+'<section class="work-card">'+titleRow('Ostatnie treningi')+
+    (ex.sessions.some(s=>s.sets.length)?note('Dotknij serii, aby oznaczyć ją jako rozgrzewkę lub przywrócić do obliczeń.'):'')+
     hist.slice(0,3).map(historyRow).join('')+(hist.length>3?'<details data-keep="workSessions"><summary>Cała historia ('+hist.length+')</summary>'+
     hist.slice(3).map(historyRow).join('')+'</details>':'')+'</section></div>';
 }

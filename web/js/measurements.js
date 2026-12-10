@@ -1,7 +1,7 @@
-import { bmi, forecast, slopePerWeek } from './calc.js';
-import { measures } from './explore.js';
+import { forecast, slopePerWeek } from './calc.js';
+import { observationPoints } from './body-history.js';
 import { calendarDate } from './volume.js';
-import { DAY, dayKey, daysBetween, esc, fmt, fmtSigned, numDate, numDateShort, pad, shortDate, startOfDay } from './util.js';
+import { dayKey, daysBetween, esc, fmt, fmtSigned, hm, numDate, numDateShort, pad, shortDate } from './util.js';
 
 const metrics = {
   kg: ['Masa ciała','kg'], neck: ['Szyja / kark','cm'], chest: ['Klatka piersiowa','cm'],
@@ -12,20 +12,7 @@ const metrics = {
 const periods = [['all','Od początku'],['12','1 rok'],['6','6 miesięcy'],['3','3 miesiące'],['1','1 miesiąc'],['custom','Wybierz daty']];
 const positive = n => Number.isFinite(n) && n > 0;
 
-export function measurementHistory(girths, daily, readings, height) {
-  const rows = new Map(measures(girths, daily).map(row => [row.date,row]));
-  // Dla każdej miary z BIA wybierz pierwszy dostępny odczyt dnia z aktywnego profilu.
-  for (const m of readings.filter(m=>m.valid).sort((a,b)=>a.ts-b.ts)) {
-    const key = dayKey(m.ts);
-    const row = rows.get(key) || {date:key};
-    for (const name of ['fatPct','muscleKg','waterPct']) {
-      if (row[name] == null && positive(m[name])) row[name] = m[name];
-    }
-    rows.set(key,row);
-  }
-  for (const row of rows.values()) row.bmi = positive(height) ? bmi(row.kg,height) : null;
-  return [...rows.values()].sort((a,b)=>a.date.localeCompare(b.date));
-}
+export { measurementHistory } from './body-history.js';
 
 export function monthStartKey(now, months) {
   const last = new Date(now.getFullYear(), now.getMonth() - months + 1, 0);
@@ -46,8 +33,7 @@ function timeTicks(first, last) {
   if (days < 90) {
     const count = Math.min(days+1, 4);
     for (let i=0; i<count; i++) {
-      const date = new Date(first);
-      date.setDate(first.getDate()+Math.round(i*days/(count-1)));
+      const date = i===count-1 ? last : new Date(first.getFullYear(),first.getMonth(),first.getDate()+Math.round(i*days/(count-1)),first.getHours(),first.getMinutes());
       ticks.push({at:+date,label:numDateShort(date)});
     }
   } else {
@@ -62,18 +48,21 @@ function timeTicks(first, last) {
   return ticks;
 }
 
-function measurementChart(points, target, label, unit) {
+function measurementChart(points, target, label, unit, ordered) {
   const first=points[0], last=points.at(-1);
   let min=first.value, max=min;
   for (const p of points) { min=Math.min(min,p.value); max=Math.max(max,p.value); }
-  if (target!=null) { min=Math.min(min,target); max=Math.max(max,target); }
+  const margin=Math.max(max-min,Math.abs(max)*.02);
+  const goalVisible=target!=null && target>=min-margin && target<=max+margin;
+  if (goalVisible) { min=Math.min(min,target); max=Math.max(max,target); }
   const rough=Math.max(.4, max-min)/4;
   const scale=10 ** Math.floor(Math.log10(rough));
   const step=([1,2,2.5,5,10].find(n=>n*scale>=rough) || 10)*scale;
   let low=Math.floor(min/step)*step, high=Math.ceil(max/step)*step;
   if (high-low < step/2) { low-=step; high+=step; }
   const left=47, right=343, top=24, bottom=186;
-  const x = t => +last.date === +first.date ? (left+right)/2 : left+(t-first.date)/(last.date-first.date)*(right-left);
+  const timeX = t => +last.date === +first.date ? (left+right)/2 : left+(t-first.date)/(last.date-first.date)*(right-left);
+  const x = (p,i) => ordered && points.length>1 ? left+i/(points.length-1)*(right-left) : timeX(p.date);
   const y = v => bottom-(v-low)/(high-low)*(bottom-top);
   const whole = v => Number.isInteger(v) ? fmt(v,0) : fmt(v,step<.2?2:1);
   const ticks = [];
@@ -81,24 +70,30 @@ function measurementChart(points, target, label, unit) {
     const v=Math.round((low+i*step)*1000)/1000;
     ticks.push('<path class="measurement-grid" d="M'+left+' '+y(v)+'H'+right+'"/><text x="'+(left-10)+'" y="'+(y(v)+4)+'" text-anchor="end">'+whole(v)+'</text>');
   }
-  const point = p => x(p.date).toFixed(2)+' '+y(p.value).toFixed(2);
-  let path='M'+point(first), bridges='';
-  for (let i=1;i<points.length;i++) {
-    const a=points[i-1], b=points[i];
-    if (daysBetween(a.date,b.date)>45) {
-      bridges+='<path class="measurement-gap" d="M'+point(a)+'L'+point(b)+'"/>';
-      path+='M'+point(b);
-    } else path+='L'+point(b);
-  }
-  const ends = [...new Set([first,last])].map(p=>'<circle class="measurement-end" cx="'+x(p.date)+'" cy="'+y(p.value)+'" r="5.6"/>').join('');
-  const axis = timeTicks(first.date,last.date).map(t=>'<text x="'+x(t.at)+'" y="214" text-anchor="middle">'+t.label+'</text>').join('');
-  const goal = target==null ? '' : '<path class="measurement-goal" d="M'+left+' '+y(target)+'H'+right+'"/>';
+  const gap = i => i>0 && daysBetween(points[i-1].date,points[i].date)>45;
+  const path=points.map((p,i)=>(i===0||gap(i)?'M':'L')+x(p,i).toFixed(2)+' '+y(p.value).toFixed(2)).join('');
+  const dense=points.length>70;
+  const dots=points.map((p,i)=>'<circle class="measurement-end'+(dense?' dense':'')+'" cx="'+x(p,i)+'" cy="'+y(p.value)+'" r="'+(dense?1.2:3.5)+'"><title>'+
+    numDate(p.date)+(p.timed?' '+hm(p.date):'')+' · '+fmt(p.value)+' '+unit+'</title></circle>').join('');
+  const sameDay=first.key===last.key;
+  let labels;
+  if (ordered || sameDay) {
+    const n=Math.min(points.length,4);
+    labels=Array.from({length:n},(_,j)=>{
+      const i=n===1?0:Math.round(j*(points.length-1)/(n-1)), p=points[i];
+      const year=first.date.getFullYear()!==last.date.getFullYear() && (i===0||i===points.length-1);
+      return {x:x(p,i),label:sameDay && p.timed?hm(p.date):numDateShort(p.date)+(year?'.'+String(p.date.getFullYear()).slice(-2):'')};
+    });
+    if (!ordered && sameDay && n>1) labels=[labels[0],labels.at(-1)];
+  } else labels=timeTicks(first.date,last.date).map(t=>({x:timeX(t.at),label:t.label}));
+  const axis=labels.map(t=>'<text x="'+t.x+'" y="214" text-anchor="middle">'+t.label+'</text>').join('');
+  const goal = !goalVisible ? '' : '<path class="measurement-goal" d="M'+left+' '+y(target)+'H'+right+'"/>';
   return '<figure class="measurement-figure"><svg viewBox="0 0 370 222" role="img" aria-label="'+esc(label+' · '+numDate(first.date)+' – '+numDate(last.date))+
     '"><rect class="measurement-surface" x="39" y="9" width="313" height="191" rx="8"/>'+
-    ticks.join('')+goal+bridges+'<path class="measurement-result" d="'+path+'"/>'+ends+axis+'</svg>'+
+    ticks.join('')+goal+'<path class="measurement-result" d="'+path+'"/>'+dots+axis+'</svg>'+
     '<figcaption><span class="m-key">Wynik'+(unit?' · '+unit:'')+'</span>'+
-    (target!=null?'<span class="m-key goal-key">Cel · '+fmt(target)+' '+unit+'</span>':'')+
-    (bridges?'<span class="m-key gap-key">Przerwa ponad 45 dni</span>':'')+'</figcaption></figure>';
+    (target!=null?'<span'+(goalVisible?' class="m-key goal-key"':'')+'>Cel · '+fmt(target)+' '+unit+(goalVisible?'':' (poza skalą)')+'</span>':'')+
+    (points.some((_,i)=>gap(i))?'<span>Przerwa w linii · ponad 45 dni bez pomiaru</span>':'')+'</figcaption></figure>';
 }
 
 export function measurementsView({rows, ui, now=new Date(), goalKg, weightUnit='kg', weightFactor=1, height}) {
@@ -117,9 +112,8 @@ export function measurementsView({rows, ui, now=new Date(), goalKg, weightUnit='
       '<label>Do<input type="date" name="to" required value="'+esc(to)+'" max="'+today+'"></label>'+
       '<button class="btn tonal" type="submit">Zastosuj</button></form>';
   }
-  const history=rows.filter(r=>positive(r[key]) && r.date<=today);
-  const all=history.map((r,i)=>({key:r.date,date:calendarDate(r.date),value:r[key]*factor,
-    delta:i?(r[key]-history[i-1][key])*factor:null}));
+  const history=rows.filter(r=>r.date<=today);
+  const all=observationPoints(history,key,factor,height);
   const points=all.filter(p=>p.key>=from && p.key<=to);
   if (!points.length) {
     const message = key==='bmi' && !positive(height) ? 'Uzupełnij wzrost w <a class="link" href="#/ustawienia">ustawieniach</a>, aby zobaczyć BMI.' :
@@ -128,12 +122,14 @@ export function measurementsView({rows, ui, now=new Date(), goalKg, weightUnit='
   }
   const target=key==='kg' && positive(goalKg) ? goalKg*factor : null;
   const first=points[0], last=points.at(-1);
-  body+=measurementChart(points,target,label,unit);
+  const ordered=ui.bodyAxis==='order';
+  if(points.length>1) body+=chips([['time','Oś czasu'],['order','Kolejne pomiary']],ordered?'order':'time','bodyAxis','Rozstaw punktów');
+  body+=measurementChart(points,target,label,unit,ordered);
   const diff=points.length>1 ? 'Zmiana w okresie <strong>'+fmtSigned(last.value-first.value)+' '+changeUnit+'</strong>' :
     'Jeden pomiar <strong>'+fmt(last.value)+' '+unit+'</strong>';
   body+='<div class="measurement-summary">'+diff+'<small>'+numDate(first.date)+(points.length>1?' – '+numDate(last.date):'')+'</small>';
   if (target!=null && last===all.at(-1) && daysBetween(last.date,now)<=7) {
-    const recent=history.filter(r=>r.date>=dayKey(new Date(now.getFullYear(),now.getMonth(),now.getDate()-29)))
+    const recent=history.filter(r=>positive(r.kg) && r.date>=dayKey(new Date(now.getFullYear(),now.getMonth(),now.getDate()-29)))
       .map(r=>({date:calendarDate(r.date),kg:r.kg}));
     if (recent.length>=3 && daysBetween(recent[0].date,recent.at(-1).date)>=7) {
       const projected=forecast(last.value/factor,goalKg,slopePerWeek(recent,now,30),now);
@@ -142,8 +138,11 @@ export function measurementsView({rows, ui, now=new Date(), goalKg, weightUnit='
   }
   body+='</div>';
   const limit=ui.bodyLimit||20;
-  const tableRows=points.slice().reverse().slice(0,limit).map(p=>'<tr><td><time datetime="'+p.key+'">'+shortDate(p.date)+' '+p.date.getFullYear()+'</time></td>'+
-    '<td>'+fmt(p.value)+'</td><td>'+(p.delta==null?'—':fmtSigned(p.delta))+'</td></tr>').join('');
+  const tableRows=points.slice(-limit).reverse().map((p,j)=>{
+    const prior=points[points.length-2-j];
+    return '<tr><td><time datetime="'+(p.timed?p.date.toISOString():p.key)+'">'+shortDate(p.date)+' '+p.date.getFullYear()+
+      (p.timed?' · '+hm(p.date):'')+'</time></td><td>'+fmt(p.value)+'</td><td>'+(prior?fmtSigned(p.value-prior.value):'—')+'</td></tr>';
+  }).join('');
   body+='<table class="measurements-table" aria-label="Historia: '+label+'"><thead><tr><th scope="col">Data</th><th scope="col">Pomiar'+
     (unit?' ('+unit+')':'')+'</th><th scope="col">Zmiana'+(changeUnit?' ('+changeUnit+')':'')+'</th></tr></thead><tbody>'+tableRows+'</tbody></table>';
   if(points.length>limit) body+='<button type="button" class="text-btn" data-act="bodyMore">Pokaż starsze pomiary</button>';

@@ -27,11 +27,16 @@ function readForma_(token) {
   const status = rows('Bramka')[1];
   const girths = rows('Obwody').slice(1).map(r => ({date:r[0], kg:r[2], neck:r[3], chest:r[4], waist:r[5], abdomen:r[6], hip:r[7], thigh:r[8], calf:r[9], arm:r[10], note:r[11]}));
   const training = {};
-  for (const [date,,routine,exercise,,weight,reps] of rows('Serie GymRun').slice(1)) {
+  for (const [date,,routine,exercise,,weight,reps,seconds] of rows('Serie GymRun').slice(1)) {
     if (!date || !exercise) continue;
     const day = date instanceof Date ? Utilities.formatDate(date,ss.getSpreadsheetTimeZone(),'yyyy-MM-dd') : String(date);
     const group = training[day] || (training[day] = {date:day, sets:0, routines:[], exercises:[], lifts:Object.create(null)});
     group.sets++;
+    if (typeof seconds === 'number' && seconds > 0) {
+      if (!group.durations) group.durations = Object.create(null);
+      if (!group.durations[exercise]) group.durations[exercise] = [];
+      group.durations[exercise].push(seconds);
+    }
     if (typeof weight === 'number' && weight >= 0 && typeof reps === 'number' && reps > 0) {
       if (!group.lifts[exercise]) group.lifts[exercise]=[];
       group.lifts[exercise].push([weight,reps]);

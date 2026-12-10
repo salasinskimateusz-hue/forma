@@ -1,3 +1,4 @@
+import {measurementHistory, observationPoints} from './body-history.js';
 import { DAY, dayKey, esc, fmt, fmtSigned, hm, numDate, shortDate } from './util.js';
 import { calendarDate, volumeCard } from './volume.js';
 
@@ -5,6 +6,7 @@ const metrics = {
   waist: ['Talia', 'cm'], abdomen: ['Brzuch', 'cm'], hip: ['Biodra', 'cm'],
   chest: ['Klatka', 'cm'], arm: ['Ramię', 'cm'], thigh: ['Udo', 'cm'],
   calf: ['Łydka', 'cm'], neck: ['Szyja', 'cm'], kg: ['Masa', 'kg'],
+  fatPct:['Zawartość tłuszczu','%'],muscleKg:['Masa mięśniowa','kg'],waterPct:['Woda','%'],
 };
 const note = text => '<p class="trend-note">'+text+'</p>';
 const dateLabel = key => numDate(calendarDate(key));
@@ -14,35 +16,19 @@ function select(label, field, choices, current) {
     '</select></label>';
 }
 
-export function measures(girths, daily) {
-  const values = new Map();
-  for (const g of girths) {
-    const date = calendarDate(g.date);
-    if (!date) continue;
-    const key = dayKey(date);
-    const row = values.get(key) || { date:key };
-    for (const metric of Object.keys(metrics)) if (+g[metric] > 0) row[metric] = +g[metric];
-    if (g.note) row.note = g.note;
-    values.set(key, row);
-  }
-  for (const d of daily) {
-    const key = dayKey(d.date);
-    values.set(key, {...values.get(key), date:key, kg:d.kg});
-  }
-  return [...values.values()].sort((a,b) => a.date.localeCompare(b.date));
-}
+export { measures } from './body-history.js';
 export function lineSeries(rows, key) {
-  return rows.filter(r => r[key] > 0).map(r => ({ t:+calendarDate(r.date), v:r[key] }));
+  return observationPoints(rows,key).map(p=>({t:+p.date,v:p.value,timed:p.timed}));
 }
 
 function linesChart(lines, unit, start, end) {
   const points = lines.flatMap(l => l.points);
   if (!points.length) return '';
   const min = Math.min(...points.map(p=>p.v)), max = Math.max(...points.map(p=>p.v));
-  const pad = Math.max(.5, (max-min)*.12);
-  const low = Math.floor(min-pad), high = Math.ceil(max+pad);
+  const pad = Math.max(.05, (max-min)*.12);
+  const low = min-pad, high = max+pad;
   const left=48, right=345, top=18, bottom=112;
-  const x = t => left+(right-left)*(t-start)/Math.max(1,end-start);
+  const x = t => end===start?(left+right)/2:left+(right-left)*(t-start)/(end-start);
   const y = v => bottom-(v-low)/(high-low)*(bottom-top);
   const axis = [low,(low+high)/2,high].map(v=>'<path class="c-grid" d="M'+left+' '+y(v)+'H'+right+
     '"/><text class="c-lbl" x="'+(left-6)+'" y="'+(y(v)+4)+'" text-anchor="end">'+fmt(v,Number.isInteger(v)?0:1)+'</text>').join('');
@@ -106,31 +92,39 @@ function compositionCard(ms, start, end, ui) {
       select('Data i godzina','reading',history.map(m=>[String(+m.ts),stamp(m)]),String(+current.ts))+'</details>' : '')+'</section>';
 }
 
-function bodyHistory(rows, ui, start, end) {
+function bodyHistory(rows, ui) {
   const keys=Object.keys(metrics).filter(k=>rows.some(r=>r[k]>0));
   if (!keys.some(k=>k!=='kg')) return '';
   const primary=keys.includes(ui.measure)?ui.measure:keys[0];
   const second=keys.includes(ui.compare) && ui.compare!==primary ? ui.compare : '';
   const choices=keys.map(k=>[k,metrics[k][0]]);
   const series=[primary,second].filter(Boolean).map(k=>({name:metrics[k][0], unit:metrics[k][1], points:lineSeries(rows,k)}));
-  const relative=!!second && series[0].unit!==series[1].unit;
+  const relative=!!second;
   const display=relative ? series.map(l=>({...l,points:l.points.map(p=>({...p,v:(p.v/l.points[0].v-1)*100}))})) : series;
   const unit=relative?'%':series[0].unit;
-  const visibleRows=rows.filter(r=>r[primary]>0 || (second && r[second]>0)).reverse();
-  const latest=rows.filter(r=>r[primary]>0).at(-1);
-  const value = (r,k) => r[k]>0 ? fmt(r[k])+' '+metrics[k][1] : '—';
+  const table=new Map();
+  for(const [i,s] of series.entries()) for(const p of s.points){
+    const row=table.get(p.t)||{t:p.t,values:[]};
+    row.values[i]=fmt(p.v)+' '+s.unit;
+    row.timed ||= p.timed;
+    table.set(p.t,row);
+  }
+  const notes=new Map(rows.filter(r=>r.note).map(r=>[r.date,r.note]));
+  const visibleRows=[...table.values()].sort((a,b)=>b.t-a.t);
+  const stamp=r=>numDate(new Date(r.t))+(r.timed?' · '+hm(new Date(r.t)):'');
+  const latest=series[0].points.at(-1);
   return '<section class="trend-panel"><a class="link" href="#/pomiary">Zobacz wykresy masy i obwodów →</a>'+
     '<details data-keep="bodyOverlay"><summary>Porównanie miar na jednym wykresie</summary>'+
     select('Pomiar','measure',choices,primary)+
-    note('Ostatni pomiar · '+dateLabel(latest.date)+' · '+value(latest,primary))+
-    (second || series[0].points.length>1 ? linesChart(display,unit,start,end) : note('Jeden pomiar w tym zakresie. Wybierz dłuższy okres, aby zobaczyć przebieg.'))+
+    note('Ostatni pomiar · '+stamp(latest)+' · '+fmt(latest.v)+' '+series[0].unit)+
+    (second || series[0].points.length>1 ? linesChart(display,unit,visibleRows.at(-1).t,visibleRows[0].t) : note('Jeden pomiar w tym zakresie. Wybierz dłuższy okres, aby zobaczyć przebieg.'))+
     (second?'<div class="measure-legend"><span>'+series[0].name+'</span><span>'+series[1].name+'</span></div>':'')+
     (relative?note('Każda linia pokazuje zmianę procentową od swojego pierwszego pomiaru w okresie.'):'')+
     '<details data-keep="compare"'+(second?' open':'')+'><summary>Porównaj z drugim pomiarem</summary>'+
     select('Drugi pomiar','compare',[['','Brak'],...choices.filter(([k])=>k!==primary)],second)+'</details>'+
     '<details data-keep="dates"><summary>Daty i wartości</summary><ul class="metric-list">'+visibleRows.map(r=>
-      '<li><span>'+dateLabel(r.date)+(r.note?'<small>'+esc(r.note)+'</small>':'')+'</span><strong>'+
-      value(r,primary)+(second?'<small>'+value(r,second)+'</small>':'')+'</strong></li>').join('')+'</ul></details></details></section>';
+      '<li><span>'+stamp(r)+(!r.timed && notes.has(dayKey(new Date(r.t)))?'<small>'+esc(notes.get(dayKey(new Date(r.t))))+'</small>':'')+'</span><strong>'+
+      (r.values[0]||'—')+(second?'<small>'+(r.values[1]||'—')+'</small>':'')+'</strong></li>').join('')+'</ul></details></details></section>';
 }
 
 function exerciseHistory(days, ui, start, end) {
@@ -156,10 +150,10 @@ function exerciseHistory(days, ui, start, end) {
 
 export function explore(raw, daily, ms, ui, start, end, bodyOnly=false) {
   const training=raw?.training || [];
-  const all=measures(raw?.girths || [],daily);
+  const all=measurementHistory(raw?.girths || [],daily,ms);
   const inRange=value=>{ const date=calendarDate(value); return date && +date>=start && +date<=end; };
   const rows=all.filter(r=>inRange(r.date));
   const days=training.filter(d=>inRange(d.date));
   return (training.length && !bodyOnly ? volumeCard(days,start,end,ui.bucket)+exerciseHistory(days,ui,start,end) : '')+
-    waistCard(all,start,end,training)+compositionCard(ms,start,end,ui)+bodyHistory(rows,ui,start,end);
+    waistCard(all,start,end,training)+compositionCard(ms,start,end,ui)+bodyHistory(rows,ui);
 }

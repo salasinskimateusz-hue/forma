@@ -40,7 +40,7 @@ export function trainingLog(days, settings={}, now=new Date()) {
     if(date>startOfDay(now)) continue;
     const key=dayKey(date);
     const day={date,key,kg:0,work:0,listed:0,warm:0,unassigned:0,groups:new Map()};
-    const names=new Set([...(raw.exercises||[]),...Object.keys(raw.lifts||{})]);
+    const names=new Set([...(raw.exercises||[]),...Object.keys(raw.lifts||{}),...Object.keys(raw.durations||{})]);
     for(const name of names) {
       if(!name) continue;
       const config=Object.hasOwn(settings,name)?settings[name]:{};
@@ -63,7 +63,9 @@ export function trainingLog(days, settings={}, now=new Date()) {
       const heavy=highest(work,s=>s.kg);
       const maxima=work.map(s=>estimateMax(s.kg,s.reps)).filter(v=>v!=null);
       const tonnage=work.reduce((sum,s)=>sum+s.kg*s.reps,0);
-      const session={date,key,sets,work,heavy,rm:maxima.length?Math.max(...maxima):null,
+      const times=Object.hasOwn(raw.durations||{},name)?raw.durations[name].filter(v=>cleanNum(v)&&v>0):[];
+      const session={date,key,sets,work,heavy,times,seconds:times.reduce((a,b)=>a+b,0)||null,
+        reps:work.reduce((a,b)=>a+b.reps,0)||null,days:1,rm:maxima.length?Math.max(...maxima):null,
         load:heavy?.kg>0?heavy.kg:null,tonnage:tonnage>0?tonnage:null,prs:[]};
       day.listed+=sets.length;
       day.warm+=sets.length-work.length;

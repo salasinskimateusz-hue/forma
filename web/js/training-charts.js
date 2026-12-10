@@ -108,19 +108,19 @@ export function volumeChart(log,count,now,selection,factor,unit) {
       (monthly?' · dni w historii: '+active.elapsed:' · serie robocze: '+active.work+' · rozgrzewki: '+active.warm+' · bez szczegółów: '+active.unassigned)+'.</p>')+'</details></section>';
 }
 
-export function exerciseSeries(ex,field,count,now) {
+export function exerciseSeries(ex,field,count,now,byDay=false) {
   const start=count===52?monthStart(now,-11):shiftDay(monday(now),-7*(count-1));
   const groups=new Map();
   for(const s of ex.sessions) {
     if(s.date<start || s.date>now || s[field]==null) continue;
-    const date=count===8?s.date:count===26?monday(s.date):monthStart(s.date);
+    const date=byDay||count===8?s.date:count===26?monday(s.date):monthStart(s.date);
     const key=dayKey(date);
     const old=groups.get(key);
     const record=s.prs.some(r=>r.metric===field);
     if(!old) groups.set(key,{date,key,value:s[field],bestDate:s.date,record,sessions:[s]});
     else {
       old.sessions.push(s); old.record ||= record;
-      if(field==='tonnage') old.value+=s[field];
+      if(['tonnage','seconds','reps','days'].includes(field)) old.value+=s[field];
       else if(s[field]>old.value) {old.value=s[field];old.bestDate=s.date;}
     }
   }
@@ -139,8 +139,6 @@ export function numericAxis(values) {
   const ticks=Array.from({length:Math.round((hi-lo)/step)+1},(_,i)=>+(lo+step*i).toFixed(6));
   return {lo,hi,ticks};
 }
-
-const periodNames={8:'8 tyg.',26:'6 mies.',52:'12 mies.'};
 
 function pointLabel(p,count) {
   if(count===8) return numDate(p.date);
@@ -162,17 +160,23 @@ function timeTicks(first,last,count) {
   }).join('');
 }
 
-export function exerciseChart(ex,field,count,now,selection,factor,unit) {
-  const points=exerciseSeries(ex,field,count,now);
+export function exerciseChart(ex,field,count,now,selection,factor,unit,mode='session',coverageStart) {
+  const additive=['tonnage','seconds','reps','days'].includes(field);
+  const byDay=count===8 || mode==='session';
+  const totals=additive && !byDay;
+  const points=exerciseSeries(ex,field,count,now,byDay);
   if(!points.length) return '<p class="work-empty">Brak wyniku dla tej miary w wybranym okresie.</p>';
   const first=points[0],last=points.at(-1),selected=points.find(p=>p.key===selection);
-  const active=selected||last, sum=field==='tonnage',label=p=>pointLabel(p,count);
-  const show=(v,whole=sum)=>massText(v*factor,whole);
-  const axis=numericAxis(points.map(p=>p.value*factor));
+  const currentKey=dayKey(count===26?monday(now):monthStart(now));
+  const open=p=>!byDay && p.key===currentKey;
+  const active=selected||(totals && open(last)?points.at(-2):null)||last;
+  const label=p=>pointLabel(p,byDay?8:count);
+  const show=(v,whole=false)=>massText(v*factor,whole);
+  const axis=numericAxis([...(totals?[0]:[]),...points.map(p=>p.value*factor)]);
   const span=daysBetween(first.date,last.date);
   const x=p=>span?100*daysBetween(first.date,p.date)/span:50;
   const y=value=>100-(value-axis.lo)/(axis.hi-axis.lo)*100;
-  const path=points.map((p,i)=>(i?'L':'M')+x(p).toFixed(3)+' '+y(p.value*factor).toFixed(3)).join('');
+  const path=points.map((p,i)=>(i && daysBetween(points[i-1].date,p.date)<=45?'L':'M')+x(p).toFixed(3)+' '+y(p.value*factor).toFixed(3)).join('');
   const grid=axis.ticks.map(v=>'<i style="top:'+y(v)+'%"></i>').join('');
   const scale=axis.ticks.map(v=>'<span style="top:'+y(v)+'%">'+axisNumber.format(v)+'</span>').join('');
   const targets=points.map((p,i)=>{
@@ -180,23 +184,28 @@ export function exerciseChart(ex,field,count,now,selection,factor,unit) {
     return '<button class="plot-target" style="left:'+left+'%;width:'+(right-left)+'%" data-act="exercisePoint" data-v="'+p.key+
       '" aria-pressed="'+(p===selected)+'" aria-label="'+label(p)+' · '+show(p.value,false)+' '+unit+'"></button>';
   }).join('');
-  const marks=points.filter(p=>count===8||p===last||p===selected||p.record&&!sum).map(p=>{
+  const marks=points.map(p=>{
+    if(totals) return '<i class="exercise-bar'+(open(p)?' partial':'')+(p===active?' active':'')+'" style="left:'+x(p)+'%;height:'+(100-y(p.value*factor))+'%;width:'+Math.min(4,45/points.length)+'%"></i>';
     const cls=p===selected?' selected':p===last?' latest':'';
     return '<i class="plot-dot'+cls+'" style="left:'+x(p)+'%;top:'+y(p.value*factor)+'%"></i>';
   }).join('');
-  const difference=active.value-first.value;
-  const change=active===first?'':'<span class="exercise-change">'+sign(difference)+show(difference)+' '+unit+
-    (active===last?' w '+periodNames[count]:' od '+numDateShort(first.date))+'</span>';
-  const ongoing=count!==8 && active.key===dayKey(count===26?monday(now):monthStart(now));
-  const pointInfo=count===8||sum?'':' · najlepszy wynik '+numDateShort(active.bestDate);
+  const previous=points[points.indexOf(active)-1];
+  const previousStart=count===26?shiftDay(active.date,-7):monthStart(active.date,-1);
+  const comparable=previous && (byDay || (!open(active) && previous.key===dayKey(previousStart) && (!coverageStart || previous.date>=coverageStart)));
+  const difference=comparable?active.value-previous.value:null;
+  const change=difference==null?'':'<span class="exercise-change">'+(difference===0?'Bez zmiany':sign(difference)+show(difference)+' '+unit)+
+    (byDay?' względem ':' wobec wyniku za ')+label(previous)+'</span>';
+  const pointInfo=byDay||additive?'':' · najlepszy wynik '+numDateShort(active.bestDate);
   const detail=selected?'<div class="point-info" aria-live="polite"><span>'+label(active)+' · <b>'+show(active.value,false)+' '+unit+'</b>'+pointInfo+
     '</span><button aria-label="Zamknij szczegóły punktu" data-act="exercisePoint" data-v="">×</button></div>':'';
-  const history=selected && count!==8?'<details class="point-sessions"><summary>Treningi w okresie ('+active.sessions.length+')</summary><dl>'+
+  const history=selected && !byDay?'<details class="point-sessions"><summary>Dni treningowe ('+active.sessions.length+')</summary><dl>'+
     active.sessions.map(s=>'<div><dt>'+numDate(s.date)+'</dt><dd>'+show(s[field],false)+' '+unit+'</dd></div>').join('')+'</dl></details>':'';
   return '<div class="exercise-number" aria-live="polite"><strong>'+show(active.value)+' <small>'+unit+'</small></strong>'+change+'</div>'+
     '<div class="strength-chart" role="group" aria-label="Wyniki ćwiczenia w '+unit+'">'+
     '<div class="strength-plot"><div class="plot-grid">'+grid+'</div><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">'+
-    '<path class="exercise-curve" d="'+path+'"/></svg>'+marks+targets+'</div><div class="plot-scale" aria-hidden="true">'+scale+'</div>'+
+    (totals?'':'<path class="exercise-curve" d="'+path+'"/>')+'</svg>'+marks+targets+'</div><div class="plot-scale" aria-hidden="true">'+scale+'</div>'+
     '<div class="plot-dates" aria-hidden="true">'+timeTicks(first.date,last.date,count)+'</div></div>'+
-    (ongoing?'<p class="period-state">'+(count===26?'Tydzień':'Miesiąc')+' w toku</p>':'')+detail+history;
+    '<p class="period-state">'+label(active)+(byDay?'':' · dni z wynikiem: '+active.sessions.length)+
+    (open(active)?' · okres w toku':'')+'</p>'+
+    (totals && open(last)?'<p class="work-note">Słupek z obrysem · '+label(last)+' w toku</p>':'')+detail+history;
 }

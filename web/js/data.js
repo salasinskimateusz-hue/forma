@@ -194,6 +194,7 @@ export function trainingFromRows(rows = []) {
   const [header=[],...items]=rows;
   const columns=['Date','Routine','Exercise','Weight','Reps','Note'].map(k=>header.indexOf(k));
   const [date,routine,exercise,kg,reps,note]=columns;
+  const duration=header.indexOf('Duration');
   if ([date,exercise,kg,reps].some(i=>i<0)) return [];
   const days=new Map();
   for (const row of items) {
@@ -205,6 +206,11 @@ export function trainingFromRows(rows = []) {
     const entry=days.get(key);
     entry.sets++;
     entry.exercises.add(name);
+    const seconds=Number(String(row[duration] ?? '').replace(',','.'));
+    if (Number.isFinite(seconds) && seconds>0) {
+      entry.durations ||= Object.create(null);
+      (entry.durations[name] ||= []).push(seconds);
+    }
     if (row[routine]) entry.routines.add(String(row[routine]));
     const weight=parseNum(row[kg]), count=parseNum(row[reps]);
     if (weight!=null && weight>=0 && Number.isInteger(count) && count>0) {

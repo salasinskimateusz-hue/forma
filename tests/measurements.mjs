@@ -17,7 +17,7 @@ const html=view({},{goalKg:65});
 assert.ok(html.includes('Cel · 65,0 kg') && html.includes('−4,0 kg') && !html.includes('NaN'));
 assert.ok(!view({bodyMetric:'hip'},{goalKg:65}).includes('goal-key'));
 const feb=view({bodyMetric:'hip',bodyPeriod:'custom',bodyFrom:'2025-02-28',bodyTo:'2025-02-28'});
-assert.ok(feb.includes('Jeden pomiar') && feb.includes('95,0 cm') && feb.includes('<td>−1,0</td>'));
+assert.ok(feb.includes('Jeden pomiar') && feb.includes('95,0 cm') && feb.includes('<td>—</td>'));
 assert.equal((feb.match(/<time /g)||[]).length,1);
 assert.ok(view({bodyPeriod:'custom',bodyFrom:'2025-02-01',bodyTo:'2025-02-02'}).includes('Brak pomiarów'));
 assert.ok(view({bodyMetric:'fatPct'}).includes('Zmiana (p.p.)'));
@@ -25,3 +25,14 @@ assert.ok(view({bodyMetric:'kg'},{weightFactor:2.20462,weightUnit:'lb'}).include
 assert.ok(!view({}).includes('goal-key'));
 assert.ok(view({bodyPeriod:'1'}).includes('−3,0 kg'));
 console.log('OK: źródła i profil, BMI, zgodność dnia, końce miesięcy, jednostki, cel, zmiany i zakres własny.');
+
+const sameDay=[{ts:before,kg:70,valid:true},{ts:after,kg:70.3,valid:true},{ts:after,kg:99,valid:false}];
+const detailed=measurementHistory(girths,daily,sameDay,175);
+const observations=measurementsView({rows:detailed,ui:{bodyPeriod:'all',bodyAxis:'order'},now,height:175});
+assert.equal((observations.match(/<time /g)||[]).length,4);
+assert.match(observations,/06:01/);
+assert.match(observations,/06:00/);
+assert.doesNotMatch(observations,/99,0/);
+const gap=measurementsView({rows:[{date:'2025-01-01',kg:70},{date:'2025-03-31',kg:73}],ui:{bodyPeriod:'all'},now});
+assert.match(gap,/class="measurement-result" d="M[^"]+M[^"]+"/);
+assert.doesNotMatch(gap,/class="measurement-gap"/);

@@ -445,7 +445,7 @@ function currentTraining() {
   return logCache.log;
 }
 const gymWeight=(v,unit=true,whole=false)=>massText(v*f(),whole)+(unit?' '+U():'');
-const workoutUI=()=>({...st.ui,weeks:st.settings.progressWeeks || 8,metric:st.settings.exerciseMetric || 'rm'});
+const workoutUI=()=>({...st.ui,weeks:st.settings.progressWeeks || 8,metric:st.settings.exerciseMetric || 'tonnage',exerciseMode:st.settings.exerciseMode});
 const currentExercise=()=>new URLSearchParams(location.hash.split('?')[1] || '').get('e') || '';
 function scrPostep() {
   const header='<h1 class="title">Postęp</h1>'+settingsBtn();
@@ -695,7 +695,7 @@ function render() {
   if (stepLabel) {
     const control=document.querySelector('button[aria-label="'+CSS.escape(stepLabel)+'"]');
     (control?.disabled ? control.parentElement.querySelector('button:not(:disabled)') : control)?.focus({preventScroll:true});
-  } else if (active?.explore || ['volume','range','bodyMetric','bodyPeriod','wkPick','wkRange','exerciseMetric','exercisePoint','toggleWarm'].includes(active?.act)) {
+  } else if (active?.explore || ['volume','range','bodyMetric','bodyPeriod','bodyAxis','wkPick','wkRange','exerciseMetric','exerciseMode','exercisePoint','toggleWarm'].includes(active?.act)) {
     const selector = active.explore ? '[data-explore="'+CSS.escape(active.explore)+'"]'
       : 'button'+(active.act==='wkPick'?'.work-week':'')+'[data-act="'+active.act+'"][data-v="'+CSS.escape(active.v)+'"]';
     const focusTarget=document.querySelector(selector) || (active.act==='exercisePoint' && document.querySelector('.plot-target:last-child'));
@@ -715,6 +715,7 @@ const ACTIONS = {
   wkRange: el => {saveSettings({progressWeeks:Number(el.dataset.v)});st.ui.weekPick=null;st.ui.point=null;render();},
   wkPick: el => {st.ui.weekPick=el.dataset.v;render();},
   exerciseMetric: el => {saveSettings({exerciseMetric:el.dataset.v});st.ui.point=null;render();},
+  exerciseMode: el => {saveSettings({exerciseMode:el.dataset.v});st.ui.point=null;render();},
   exercisePoint: el => {st.ui.point=el.dataset.v;render();},
   toggleWarm: el => {
     const name=el.dataset.ex, id=el.dataset.v, plans=workoutPlans() || {};
@@ -723,6 +724,7 @@ const ACTIONS = {
   },
   bodyMetric: el => { st.ui.bodyMetric = el.dataset.v; st.ui.bodyLimit = 20; render(); },
   bodyPeriod: el => { st.ui.bodyPeriod = el.dataset.v; st.ui.bodyLimit = 20; render(); },
+  bodyAxis: el => {st.ui.bodyAxis=el.dataset.v;render();},
   bodyMore: () => { st.ui.bodyLimit = (st.ui.bodyLimit || 20) + 30; render(); },
   volume: el => { st.ui.bucket = el.dataset.v; render(); },
   range: el => { st.ui.range = Number(el.dataset.v); st.ui.bucket = null; render(); },
