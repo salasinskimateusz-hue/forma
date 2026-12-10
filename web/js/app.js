@@ -112,7 +112,7 @@ async function loadData() {
     if (!st.raw) fromCache();
     if (s.sheetUrl && s.token) {
       st.sync.loading = true;
-      prepare(); render();
+      prepare(); renderAfterRefresh();
       try {
         const source = s.sheetUrl;
         const snapshot = fromScriptJson(await fetchSheet(source, s.token));
@@ -133,7 +133,7 @@ async function loadData() {
     }
   }
   prepare();
-  render();
+  renderAfterRefresh();
 }
 
 const configured = () => {
@@ -665,7 +665,18 @@ function applyTheme() {
 }
 
 let lastRoute = null;
+let refreshPending = false;
+const dateFormSelector='form[data-form="measureDates"]';
+function renderAfterRefresh() {
+  // Keep the live date field attached while its native picker is in use.
+  if (configured() && document.activeElement?.matches(dateFormSelector+' input[type="date"]')) {
+    refreshPending = true;
+    return;
+  }
+  render();
+}
 function render() {
+  refreshPending = false;
   let r = route();
   if (r === 'sklad') r = 'pomiary';
   if (r === 'trendy') r = 'postep';
@@ -723,7 +734,10 @@ const ACTIONS = {
     saveExerciseConfig(name,{setTypes:{...plan.setTypes,[id]:el.getAttribute('aria-pressed')!=='true'}});render();
   },
   bodyMetric: el => { st.ui.bodyMetric = el.dataset.v; st.ui.bodyLimit = 20; render(); },
-  bodyPeriod: el => { st.ui.bodyPeriod = el.dataset.v; st.ui.bodyLimit = 20; render(); },
+  bodyPeriod: el => {
+    if (el.dataset.v!=='custom') delete st.ui.dateDraft;
+    st.ui.bodyPeriod=el.dataset.v; st.ui.bodyLimit=20; render();
+  },
   bodyAxis: el => {st.ui.bodyAxis=el.dataset.v;render();},
   bodyMore: () => { st.ui.bodyLimit = (st.ui.bodyLimit || 20) + 30; render(); },
   volume: el => { st.ui.bucket = el.dataset.v; render(); },
@@ -789,6 +803,12 @@ document.addEventListener('keydown', e => {
 });
 
 document.addEventListener('click', e => {
+  const dateField=e.target.closest('input[type="date"]');
+  if (dateField?.form?.matches(dateFormSelector) && dateField.showPicker && matchMedia('(pointer: coarse)').matches) {
+    try { dateField.showPicker(); e.preventDefault(); }
+    catch { /* Leave the native click in place when the browser restricts showPicker. */ }
+    return;
+  }
   const d = e.target.closest('[data-act-dlg]');
   if (d) {
     const v = d.dataset.actDlg, id = d.dataset.id;
@@ -802,8 +822,22 @@ document.addEventListener('click', e => {
   if (el && ACTIONS[el.dataset.act]) { e.preventDefault(); ACTIONS[el.dataset.act](el, e); }
 });
 
+function rememberDateDraft(el) {
+  if (!el.matches('input[type="date"]') || !el.form?.matches(dateFormSelector)) return false;
+  const {from,to}=el.form.elements;
+  st.ui.dateDraft={from:from.value,to:to.value};
+  to.setCustomValidity('');
+  return true;
+}
+document.addEventListener('input', e => rememberDateDraft(e.target));
+document.addEventListener('focusout', e => {
+  if (refreshPending && e.target.closest(dateFormSelector) && !e.relatedTarget?.closest?.(dateFormSelector)) {
+    setTimeout(()=>{ if (refreshPending) renderAfterRefresh(); },0);
+  }
+});
 document.addEventListener('change', async e => {
   const el = e.target;
+  if (rememberDateDraft(el)) return;
   if (el.dataset.explore) {
     const field = el.dataset.explore;
     if (!['exercise','load','measure','compare','reading'].includes(field)) return;
@@ -852,9 +886,9 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
   const s = st.settings;
   if (s.mode === 'script' && (!st.sync.at || Date.now() - st.sync.at > (Number(s.refreshMin) || 15) * 60000)) loadData();
-  else render();
+  else renderAfterRefresh();
 });
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', render);
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', renderAfterRefresh);
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.register('./sw.js').catch(() => {});
@@ -881,10 +915,10 @@ document.addEventListener('submit', async e => {
     if (from.value > to.value) {
       to.setCustomValidity('Data końcowa musi przypadać w dniu rozpoczęcia lub później.');
       to.reportValidity();
-      to.setCustomValidity('');
       return;
     }
     Object.assign(st.ui, {bodyFrom:from.value, bodyTo:to.value, bodyLimit:20});
+    delete st.ui.dateDraft;
     render();
     document.querySelector('[data-form="measureDates"] button')?.focus({preventScroll:true});
     return;

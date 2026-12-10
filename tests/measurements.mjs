@@ -41,3 +41,23 @@ for (const bodyAxis of ['time','order']) {
   assert.equal((chart.match(/class="measurement-end"/g)||[]).length,3);
   assert.doesNotMatch(chart,/Przerwa w linii/);
 }
+
+const custom={bodyPeriod:'custom',bodyFrom:'2024-07-01',bodyTo:'2025-03-15'};
+const timeView=view(custom);
+assert.match(timeView,/aria-label="Masa ciała · 01\.07\.2024 – 15\.03\.2025"/);
+assert.match(timeView,/>01\.07\.24<\/text>/);
+assert.match(timeView,/>15\.03\.25<\/text>/);
+assert.equal((timeView.match(/<time /g)||[]).length,2);
+const draftView=view({...custom,dateDraft:{from:'2025-02-01',to:''}});
+assert.match(draftView,/name="from" required value="2025-02-01"/);
+assert.match(draftView,/name="to" required value=""/);
+assert.match(draftView,/Zakres · 01\.07\.2024 – 15\.03\.2025/);
+assert.equal((draftView.match(/<time /g)||[]).length,2);
+const orderView=view({...custom,bodyAxis:'order'});
+assert.match(orderView,/Zakres · 01\.07\.2024 – 15\.03\.2025/);
+assert.doesNotMatch(orderView,/>01\.07\.24<\/text>/);
+const lastMinute=new Date(2025,2,31,23,59,59,999);
+const withinDay=measurementsView({rows:measurementHistory([],[],[{ts:lastMinute,kg:70,valid:true}],175),
+  ui:{bodyPeriod:'custom',bodyFrom:'2025-03-31',bodyTo:'2025-03-31'},now,height:175});
+assert.match(withinDay,/>23:59<\/text>/);
+assert.match(withinDay,/Jeden pomiar/);

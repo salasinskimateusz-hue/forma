@@ -48,7 +48,23 @@ function timeTicks(first, last) {
   return ticks;
 }
 
-function measurementChart(points, target, label, unit, ordered) {
+function rangeTicks(start,end) {
+  const days=daysBetween(start,end);
+  if (!days) {
+    const noon=new Date(start);
+    noon.setHours(12,0,0,0);
+    return [start,noon,end].map(d=>({at:+d,label:hm(d)}));
+  }
+  const count=Math.min(days+1,3);
+  return Array.from({length:count},(_,i)=>{
+    const date=new Date(start);
+    date.setDate(start.getDate()+Math.round(i*days/(count-1)));
+    const year=start.getFullYear()!==end.getFullYear()?'.'+String(date.getFullYear()).slice(-2):'';
+    return {at:i===count-1?+end:+date,label:numDateShort(date)+year};
+  });
+}
+
+function measurementChart(points, target, label, unit, ordered, range) {
   const first=points[0], last=points.at(-1);
   let min=first.value, max=min;
   for (const p of points) { min=Math.min(min,p.value); max=Math.max(max,p.value); }
@@ -61,7 +77,10 @@ function measurementChart(points, target, label, unit, ordered) {
   let low=Math.floor(min/step)*step, high=Math.ceil(max/step)*step;
   if (high-low < step/2) { low-=step; high+=step; }
   const left=47, right=343, top=24, bottom=186;
-  const timeX = t => +last.date === +first.date ? (left+right)/2 : left+(t-first.date)/(last.date-first.date)*(right-left);
+  const useRange=range && !ordered && (+range.start!==+range.lastDay || points.some(p=>p.timed));
+  const start=useRange?range.start:first.date;
+  const end=useRange?range.end:last.date;
+  const timeX = t => +end===+start ? (left+right)/2 : left+(t-start)/(end-start)*(right-left);
   const x = (p,i) => ordered && points.length>1 ? left+i/(points.length-1)*(right-left) : timeX(p.date);
   const y = v => bottom-(v-low)/(high-low)*(bottom-top);
   const whole = v => Number.isInteger(v) ? fmt(v,0) : fmt(v,step<.2?2:1);
@@ -76,7 +95,9 @@ function measurementChart(points, target, label, unit, ordered) {
     numDate(p.date)+(p.timed?' '+hm(p.date):'')+' · '+fmt(p.value)+' '+unit+'</title></circle>').join('');
   const sameDay=first.key===last.key;
   let labels;
-  if (ordered || sameDay) {
+  if (useRange) {
+    labels=rangeTicks(start,end).map(t=>({x:timeX(t.at),label:t.label}));
+  } else if (ordered || sameDay) {
     const n=Math.min(points.length,4);
     labels=Array.from({length:n},(_,j)=>{
       const i=n===1?0:Math.round(j*(points.length-1)/(n-1)), p=points[i];
@@ -87,7 +108,7 @@ function measurementChart(points, target, label, unit, ordered) {
   } else labels=timeTicks(first.date,last.date).map(t=>({x:timeX(t.at),label:t.label}));
   const axis=labels.map(t=>'<text x="'+t.x+'" y="214" text-anchor="middle">'+t.label+'</text>').join('');
   const goal = !goalVisible ? '' : '<path class="measurement-goal" d="M'+left+' '+y(target)+'H'+right+'"/>';
-  return '<figure class="measurement-figure"><svg viewBox="0 0 370 222" role="img" aria-label="'+esc(label+' · '+numDate(first.date)+' – '+numDate(last.date))+
+  return '<figure class="measurement-figure"><svg viewBox="0 0 370 222" role="img" aria-label="'+esc(label+' · '+numDate(start)+' – '+numDate(end))+
     '"><rect class="measurement-surface" x="39" y="9" width="313" height="191" rx="8"/>'+
     ticks.join('')+goal+'<path class="measurement-result" d="'+path+'"/>'+dots+axis+'</svg>'+
     '<figcaption><span class="m-key">Wynik'+(unit?' · '+unit:'')+'</span>'+
@@ -106,9 +127,14 @@ export function measurementsView({rows, ui, now=new Date(), goalKg, weightUnit='
   let body=chips(choices,key,'bodyMetric','Rodzaj pomiaru')+chips(periods,period,'bodyPeriod','Okres pomiarów');
   const from=period==='all'?'':period==='custom'?(ui.bodyFrom || monthStartKey(now,12)):monthStartKey(now,Number(period));
   const to=period==='custom'?(ui.bodyTo || today):today;
+  let range=null, rangeLabel='';
   if (period==='custom') {
-    body+='<form class="measurement-dates" data-form="measureDates"><label>Od<input type="date" name="from" required value="'+esc(from)+'" max="'+today+'"></label>'+
-      '<label>Do<input type="date" name="to" required value="'+esc(to)+'" max="'+today+'"></label>'+
+    const start=calendarDate(from), lastDay=calendarDate(to), end=new Date(lastDay);
+    end.setHours(23,59,59,999);
+    range={start,lastDay,end};
+    rangeLabel=numDate(start)+(from===to?'':' – '+numDate(lastDay));
+    body+='<form class="measurement-dates" data-form="measureDates"><label>Od<input type="date" name="from" required value="'+esc(ui.dateDraft?.from ?? from)+'" max="'+today+'"></label>'+
+      '<label>Do<input type="date" name="to" required value="'+esc(ui.dateDraft?.to ?? to)+'" max="'+today+'"></label>'+
       '<button class="btn tonal" type="submit">Zastosuj</button></form>';
   }
   const history=rows.filter(r=>r.date<=today);
@@ -116,17 +142,17 @@ export function measurementsView({rows, ui, now=new Date(), goalKg, weightUnit='
   const points=all.filter(p=>p.key>=from && p.key<=to);
   if (!points.length) {
     const message = key==='bmi' && !positive(height) ? 'Uzupełnij wzrost w <a class="link" href="#/ustawienia">ustawieniach</a>, aby zobaczyć BMI.' :
-      'Brak pomiarów w tym okresie.';
+      (range?'Brak pomiarów w zakresie '+rangeLabel+'.':'Brak pomiarów w tym okresie.');
     return '<section class="measurements-view">'+body+'<p class="measurement-empty">'+label+' · '+message+'</p></section>';
   }
   const target=key==='kg' && positive(goalKg) ? goalKg*factor : null;
   const first=points[0], last=points.at(-1);
   const ordered=ui.bodyAxis==='order';
   if(points.length>1) body+=chips([['time','Oś czasu'],['order','Kolejne pomiary']],ordered?'order':'time','bodyAxis','Rozstaw punktów');
-  body+=measurementChart(points,target,label,unit,ordered);
+  body+=measurementChart(points,target,label,unit,ordered,range);
   const diff=points.length>1 ? 'Zmiana w okresie <strong>'+fmtSigned(last.value-first.value)+' '+changeUnit+'</strong>' :
     'Jeden pomiar <strong>'+fmt(last.value)+' '+unit+'</strong>';
-  body+='<div class="measurement-summary">'+diff+'<small>'+numDate(first.date)+(points.length>1?' – '+numDate(last.date):'')+'</small>';
+  body+='<div class="measurement-summary">'+diff+'<small>'+(range?'Zakres · '+rangeLabel:numDate(first.date)+(points.length>1?' – '+numDate(last.date):''))+'</small>';
   if (target!=null && last===all.at(-1) && daysBetween(last.date,now)<=7) {
     const recent=history.filter(r=>positive(r.kg) && r.date>=dayKey(new Date(now.getFullYear(),now.getMonth(),now.getDate()-29)))
       .map(r=>({date:calendarDate(r.date),kg:r.kg}));
