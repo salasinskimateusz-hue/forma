@@ -1,6 +1,7 @@
 import { explore, compositionRows, measures } from './explore.js';
 import { trainingLog } from './training.js';
 import { progressView, exerciseView } from './progress.js';
+import { massText } from './training-charts.js';
 import { measurementHistory, measurementsView } from './measurements.js';
 import { calendarDate } from './volume.js';
 // FORMA — aplikacja: stan, routing (#/ekran), ekrany według mockupu „Waga S400”.
@@ -443,8 +444,7 @@ function currentTraining() {
   }
   return logCache.log;
 }
-const gymNumber=new Intl.NumberFormat('pl-PL',{maximumFractionDigits:1});
-const gymWeight=(v,unit=true)=>gymNumber.format(v*f())+(unit?' '+U():'');
+const gymWeight=(v,unit=true,whole=false)=>massText(v*f(),whole)+(unit?' '+U():'');
 const workoutUI=()=>({...st.ui,weeks:st.settings.progressWeeks || 8,metric:st.settings.exerciseMetric || 'rm'});
 const currentExercise=()=>new URLSearchParams(location.hash.split('?')[1] || '').get('e') || '';
 function scrPostep() {
@@ -458,7 +458,7 @@ function scrPostep() {
     <dl class="kv"><div><dt>Masa · średnia z 7 dni</dt><dd>${avg==null?'—':W(avg)+' '+U()}${avg!=null&&prior!=null?'<small>'+WS(avg-prior)+' '+U()+' / tydz.</small>':''}</dd></div>
     <div><dt>Talia${last?'<small>'+numDate(calendarDate(last.date))+'</small>':''}</dt><dd>${last?fmt(last.waist)+' cm':'—'}${previous?'<small>'+fmtSigned(last.waist-previous.waist)+' cm od '+numDate(calendarDate(previous.date))+'</small>':''}</dd></div></dl>
     <a class="link" href="#/analiza">Trendy pomiarów ›</a></section>`;
-  return {header,body:progressView({log:currentTraining(),ui:workoutUI(),now,formatWeight:gymWeight,bodyLink,syncedAt:st.sync.at})};
+  return {header,body:progressView({log:currentTraining(),ui:workoutUI(),now,formatWeight:gymWeight,factor:f(),unit:U(),bodyLink,syncedAt:st.sync.at})};
 }
 function scrCwiczenie() {
   const log=currentTraining(), requested=currentExercise();
@@ -468,7 +468,7 @@ function scrCwiczenie() {
   if (!configured()) return {header,body:banners()+setupCard()};
   if (!ex) return {header,body:'<p class="work-empty">Brak tego ćwiczenia w aktualnym źródle danych.</p>'};
   const plans=workoutPlans() || {};
-  return {header,body:'<h1 class="exercise-title">'+esc(heading)+'</h1>'+exerciseView({log,name:ex.name,ui:workoutUI(),plan:Object.hasOwn(plans,ex.name)?plans[ex.name]:{},formatWeight:gymWeight})};
+  return {header,body:'<h1 class="exercise-title">'+esc(heading)+'</h1>'+exerciseView({log,name:ex.name,ui:workoutUI(),plan:Object.hasOwn(plans,ex.name)?plans[ex.name]:{},formatWeight:gymWeight,factor:f(),unit:U()})};
 }
 
 // ---------- Skład ciała ----------
@@ -677,7 +677,7 @@ function render() {
   if (!sameRoute) st.ui.point=null;
   const opened = sameRoute ? Array.from(document.querySelectorAll('details[data-keep][open]'), el => el.dataset.keep) : [];
   const active = sameRoute ? document.activeElement?.dataset : null;
-  const stepLabel = sameRoute && document.activeElement?.matches('.week-step,.point-info button') ? document.activeElement.getAttribute('aria-label') : null;
+  const stepLabel = sameRoute && document.activeElement?.matches('.chart-step') ? document.activeElement.getAttribute('aria-label') : null;
   const scr = SCREENS[r]();
   $('#app').dataset.screen = r;
   const nav = r === 'ustawienia' ? '' : `<nav class="nav" aria-label="Główna nawigacja">${NAV.map(([k, l, ic]) =>
@@ -687,12 +687,10 @@ function render() {
     const disclosure = document.querySelector('details[data-keep="'+CSS.escape(id)+'"]');
     if (disclosure) disclosure.open = true;
   }
-  for (const selector of ['.weeks-scroll .work-week[aria-pressed=true]','.exercise-chips a[aria-current]']) {
-    const item=document.querySelector(selector);
-    if(item) {
-      const scroller=item.closest('.weeks-scroll,.exercise-chips');
-      scroller.scrollLeft+=item.getBoundingClientRect().left-scroller.getBoundingClientRect().left-(scroller.clientWidth-item.offsetWidth)/2;
-    }
+  const item=document.querySelector('.exercise-chips a[aria-current]');
+  if(item) {
+    const scroller=item.parentElement;
+    scroller.scrollLeft+=item.getBoundingClientRect().left-scroller.getBoundingClientRect().left-(scroller.clientWidth-item.offsetWidth)/2;
   }
   if (stepLabel) {
     const control=document.querySelector('button[aria-label="'+CSS.escape(stepLabel)+'"]');
@@ -700,7 +698,8 @@ function render() {
   } else if (active?.explore || ['volume','range','bodyMetric','bodyPeriod','wkPick','wkRange','exerciseMetric','exercisePoint','toggleWarm'].includes(active?.act)) {
     const selector = active.explore ? '[data-explore="'+CSS.escape(active.explore)+'"]'
       : 'button'+(active.act==='wkPick'?'.work-week':'')+'[data-act="'+active.act+'"][data-v="'+CSS.escape(active.v)+'"]';
-    document.querySelector(selector)?.focus({ preventScroll: true });
+    const focusTarget=document.querySelector(selector) || (active.act==='exercisePoint' && document.querySelector('.plot-target:last-child'));
+    if(focusTarget) focusTarget.focus({preventScroll:true});
   }
   document.title = TITLES[r] + ' · FORMA';
   if (!sameRoute) { window.scrollTo(0, 0); lastRoute = viewKey; }
@@ -775,6 +774,17 @@ function openAssign(id) {
   </form>`;
   dlg.showModal();
 }
+
+document.addEventListener('keydown', e => {
+  const target=e.target.closest('.work-week,.plot-target');
+  if(!target || !['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) return;
+  const items=Array.from(target.parentElement.querySelectorAll(target.matches('.work-week')?'.work-week':'.plot-target'));
+  const idx=items.indexOf(target);
+  const next={Home:0,End:items.length-1,ArrowLeft:Math.max(0,idx-1),ArrowRight:Math.min(items.length-1,idx+1)}[e.key];
+  e.preventDefault();
+  items[next].focus({preventScroll:true});
+  items[next].click();
+});
 
 document.addEventListener('click', e => {
   const d = e.target.closest('[data-act-dlg]');

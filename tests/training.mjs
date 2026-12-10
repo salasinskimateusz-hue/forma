@@ -37,3 +37,43 @@ assert.ok(detail.includes('data-act="exercisePoint"') && detail.includes('Cel i 
 assert.ok(!detail.includes(exercise) && !detail.includes('NaN'));
 assert.equal(weekHistory(trainingLog([],{},now),8,now).mean,null);
 console.log('OK: tygodnie ISO, tonaż, rozgrzewki, XLSX, rekordy, serie na partie, cele i widoki.');
+
+const {volumePeriods, volumeChart, exerciseSeries, exerciseChart, numericAxis, massText}=await import('../web/js/training-charts.js');
+const periods=volumePeriods(log,8,now);
+assert.equal(periods.periods.at(-2).value,200);
+assert.equal(periods.periods.at(-1).change,null);
+assert.equal(periods.sameDays,220);
+assert.match(volumeChart(log,8,now,null,1,'kg'),/<strong>200 <small>kg/);
+assert.match(volumeChart(log,8,now,'2026-01-05',1,'kg'),/<strong>320 <small>kg/);
+assert.match(volumeChart(log,8,now,'2026-01-05',1,'kg'),/W toku · Dni treningowe/);
+const monthly=volumePeriods(log,52,now).periods;
+assert.equal(monthly.length,12);
+assert.equal(monthly.at(-1).elapsed,8);
+assert.equal(monthly.at(-1).value,(100+320)*7/8);
+assert.equal(monthly.at(-2).elapsed,3);
+assert.equal(monthly.at(-2).value,100*7/3);
+assert.equal(monthly.at(-3).value,null);
+const day=(date,kg)=>({date:new Date(date+'T00:00:00'),kg,groups:new Map(),work:1,warm:0,unassigned:0});
+const leap=volumePeriods({days:[day('2024-01-01',31),day('2024-02-29',58)]},52,new Date(2024,2,1)).periods;
+assert.deepEqual(leap.slice(-3).map(p=>p.value),[7,14,0]);
+assert.equal(leap.at(-2).change,100);
+assert.equal(leap.at(-1).change,null);
+const weekly=volumePeriods({days:[day('2025-12-01',80),day('2025-12-29',200)]},26,now).periods;
+assert.equal(weekly.length,26);
+assert.equal(weekly.at(-2).moving,50);
+assert.equal(weekly.at(-1).moving,null);
+const rm=exerciseSeries(ex,'rm',52,now), work=exerciseSeries(ex,'tonnage',52,now);
+assert.deepEqual(work.map(p=>p.value),[100,420]);
+assert.equal(rm[1].bestDate.getDate(),5);
+assert.equal(exerciseSeries(ex,'tonnage',26,now).length,2);
+assert.equal(exerciseSeries(ex,'tonnage',8,now).length,3);
+assert.deepEqual(numericAxis([60.2,65.9]).ticks,[60,62,64,66]);
+for(const values of [[100],[2.5,2.5],[0],[0,0.1],[12,4000]]) {
+  const scale=numericAxis(values);
+  assert.ok(scale.lo<=Math.min(...values) && scale.hi>=Math.max(...values) && scale.hi>scale.lo);
+}
+assert.equal(massText(1888), '1\u00a0888');
+assert.equal(massText(2112.9,true),'2\u00a0113');
+assert.ok(!exerciseChart(ex,'rm',8,now,null,1,'kg').includes('class="point-info"'));
+assert.match(exerciseChart(ex,'tonnage',8,now,'2025-12-29',2,'lb'),/<strong>200 <small>lb/);
+console.log('OK: wybór okresu i punktu, zamknięte tygodnie, średnia krocząca, miesiące kalendarzowe, agregacje, skala i jednostki.');
