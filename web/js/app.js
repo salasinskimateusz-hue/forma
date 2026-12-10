@@ -1,4 +1,6 @@
-import { explore, compositionRows } from './explore.js';
+import { explore, compositionRows, measures } from './explore.js';
+import { trainingLog } from './training.js';
+import { progressView, exerciseView } from './progress.js';
 import { measurementHistory, measurementsView } from './measurements.js';
 import { calendarDate } from './volume.js';
 // FORMA — aplikacja: stan, routing (#/ekran), ekrany według mockupu „Waga S400”.
@@ -380,7 +382,7 @@ function scrTrendy() {
     .map(d => calendarDate(d.date)).filter(Boolean);
   const startT = r ? +new Date(now.getFullYear(), now.getMonth(), now.getDate() - r + 1)
     : Math.min(today, ...available.map(Number), ...st.daily.map(d => +d.date));
-  const activity = explore(st.raw,st.daily,st.ms,st.ui,startT,+now);
+  const activity = explore(st.raw,st.daily,st.ms,st.ui,startT,+now,true);
   const maAll = C.rollingMean(st.daily, maW);
   const idx = st.daily.map((_, i) => i).filter(i => st.daily[i].date.getTime() >= startT);
   if (idx.length < 2) {
@@ -423,6 +425,50 @@ function scrTrendy() {
     <div class="stat"><div class="muted fs12">Max</div><div class="w500">${W(Math.max(...kgs))} <span class="muted fs12">${U()}</span></div></div>
   </div>`;
   return { header, body: body + '</div></details>' };
+}
+
+// ---------- Postęp treningowy ----------
+const workoutDataKey = () => JSON.stringify([st.settings.mode, st.settings.mode === 'script' ? st.settings.sheetUrl : '', st.active]);
+const workoutPlans = () => st.settings.workoutPlans?.[workoutDataKey()];
+function saveExerciseConfig(name, patch) {
+  const plans = workoutPlans() || {};
+  const current = Object.hasOwn(plans,name) ? plans[name] : {};
+  saveSettings({workoutPlans:{...st.settings.workoutPlans,[workoutDataKey()]:{...plans,[name]:{...current,...patch}}}});
+}
+let logCache;
+function currentTraining() {
+  const source=st.raw?.training, plans=workoutPlans(), today=isoDate(new Date());
+  if (!logCache || source!==logCache.source || plans!==logCache.plans || today!==logCache.today) {
+    logCache={source,plans,today,log:trainingLog(source || [],plans)};
+  }
+  return logCache.log;
+}
+const gymNumber=new Intl.NumberFormat('pl-PL',{maximumFractionDigits:1});
+const gymWeight=(v,unit=true)=>gymNumber.format(v*f())+(unit?' '+U():'');
+const workoutUI=()=>({...st.ui,weeks:st.settings.progressWeeks || 8,metric:st.settings.exerciseMetric || 'rm'});
+const currentExercise=()=>new URLSearchParams(location.hash.split('?')[1] || '').get('e') || '';
+function scrPostep() {
+  const header='<h1 class="title">Postęp</h1>'+settingsBtn();
+  if (!configured()) return {header,body:banners()+setupCard()};
+  const now=new Date();
+  const avg=C.windowMean(st.daily,now,7), prior=C.windowMean(st.daily,now,7,7);
+  const waists=measures(st.raw.girths || [],[]).filter(r=>r.waist>0 && r.date<=isoDate(now));
+  const last=waists.at(-1), previous=waists.at(-2);
+  const bodyLink=`<section class="work-card"><div class="work-heading"><h2>Ciało</h2><a class="link" href="#/pomiary">Szczegóły ›</a></div>
+    <dl class="kv"><div><dt>Masa · średnia z 7 dni</dt><dd>${avg==null?'—':W(avg)+' '+U()}${avg!=null&&prior!=null?'<small>'+WS(avg-prior)+' '+U()+' / tydz.</small>':''}</dd></div>
+    <div><dt>Talia${last?'<small>'+numDate(calendarDate(last.date))+'</small>':''}</dt><dd>${last?fmt(last.waist)+' cm':'—'}${previous?'<small>'+fmtSigned(last.waist-previous.waist)+' cm od '+numDate(calendarDate(previous.date))+'</small>':''}</dd></div></dl>
+    <a class="link" href="#/analiza">Trendy pomiarów ›</a></section>`;
+  return {header,body:progressView({log:currentTraining(),ui:workoutUI(),now,formatWeight:gymWeight,bodyLink,syncedAt:st.sync.at})};
+}
+function scrCwiczenie() {
+  const log=currentTraining(), requested=currentExercise();
+  const ex=requested?log.exercises.get(requested):[...log.exercises.values()].sort((a,b)=>b.sessions.at(-1).key.localeCompare(a.sessions.at(-1).key)||a.name.localeCompare(b.name,'pl'))[0];
+  const heading=ex?.name || 'Ćwiczenie';
+  const header=`<a href="#/postep" class="work-back">${ICON.back(18)} Postęp</a>${settingsBtn()}`;
+  if (!configured()) return {header,body:banners()+setupCard()};
+  if (!ex) return {header,body:'<p class="work-empty">Brak tego ćwiczenia w aktualnym źródle danych.</p>'};
+  const plans=workoutPlans() || {};
+  return {header,body:'<h1 class="exercise-title">'+esc(heading)+'</h1>'+exerciseView({log,name:ex.name,ui:workoutUI(),plan:Object.hasOwn(plans,ex.name)?plans[ex.name]:{},formatWeight:gymWeight})};
 }
 
 // ---------- Skład ciała ----------
@@ -607,9 +653,9 @@ function field(label, fromSheet, sheetVal, input) {
 }
 
 // ---------- Render ----------
-const NAV = [['pulpit', 'Pulpit', ICON.home], ['historia', 'Historia', ICON.list], ['trendy', 'Trendy', ICON.trend], ['pomiary', 'Pomiary', ICON.body], ['bramka', 'Bramka', ICON.chip]];
-const SCREENS = { pulpit: scrPulpit, historia: scrHistoria, trendy: scrTrendy, pomiary: scrPomiary, bramka: scrBramka, ustawienia: scrUstawienia };
-const TITLES = { pulpit: 'Pulpit', historia: 'Historia', trendy: 'Trendy', pomiary: 'Pomiary ciała', bramka: 'Bramka ESP32', ustawienia: 'Ustawienia' };
+const NAV = [['pulpit', 'Pulpit', ICON.home], ['historia', 'Historia', ICON.list], ['postep', 'Postęp', ICON.trend], ['pomiary', 'Pomiary', ICON.body], ['bramka', 'Bramka', ICON.chip]];
+const SCREENS = { pulpit: scrPulpit, historia: scrHistoria, postep: scrPostep, cwiczenie: scrCwiczenie, analiza: scrTrendy, pomiary: scrPomiary, bramka: scrBramka, ustawienia: scrUstawienia };
+const TITLES = { pulpit: 'Pulpit', historia: 'Historia', postep:'Postęp', cwiczenie:'Ćwiczenie', analiza:'Trendy', pomiary: 'Pomiary ciała', bramka: 'Bramka ESP32', ustawienia: 'Ustawienia' };
 
 function applyTheme() {
   const t = st.settings.theme;
@@ -622,28 +668,42 @@ let lastRoute = null;
 function render() {
   let r = route();
   if (r === 'sklad') r = 'pomiary';
+  if (r === 'trendy') r = 'postep';
   if (!SCREENS[r]) r = 'pulpit';
   applyTheme();
   if (!st.raw && st.settings.mode === 'demo') return;
-  const sameRoute = r === lastRoute;
+  const viewKey=r==='cwiczenie'?r+'?'+currentExercise():r;
+  const sameRoute = viewKey === lastRoute;
+  if (!sameRoute) st.ui.point=null;
   const opened = sameRoute ? Array.from(document.querySelectorAll('details[data-keep][open]'), el => el.dataset.keep) : [];
   const active = sameRoute ? document.activeElement?.dataset : null;
+  const stepLabel = sameRoute && document.activeElement?.matches('.week-step,.point-info button') ? document.activeElement.getAttribute('aria-label') : null;
   const scr = SCREENS[r]();
   $('#app').dataset.screen = r;
   const nav = r === 'ustawienia' ? '' : `<nav class="nav" aria-label="Główna nawigacja">${NAV.map(([k, l, ic]) =>
-    `<a href="#/${k}"${k === r ? ' aria-current="page"' : ''}><span class="ind">${ic()}</span><span class="lbl">${l}</span></a>`).join('')}</nav>`;
+    `<a href="#/${k}"${k === (['cwiczenie','analiza'].includes(r)?'postep':r) ? ' aria-current="page"' : ''}><span class="ind">${ic()}</span><span class="lbl">${l}</span></a>`).join('')}</nav>`;
   $('#app').innerHTML = `<header class="top">${scr.header}</header><main class="main${scr.flush ? ' flush' : ''}${nav ? '' : ' no-nav'}">${scr.body}</main>${nav}`;
   for (const id of opened) {
     const disclosure = document.querySelector('details[data-keep="'+CSS.escape(id)+'"]');
     if (disclosure) disclosure.open = true;
   }
-  if (active?.explore || ['volume','range','bodyMetric','bodyPeriod'].includes(active?.act)) {
+  for (const selector of ['.weeks-scroll .work-week[aria-pressed=true]','.exercise-chips a[aria-current]']) {
+    const item=document.querySelector(selector);
+    if(item) {
+      const scroller=item.closest('.weeks-scroll,.exercise-chips');
+      scroller.scrollLeft+=item.getBoundingClientRect().left-scroller.getBoundingClientRect().left-(scroller.clientWidth-item.offsetWidth)/2;
+    }
+  }
+  if (stepLabel) {
+    const control=document.querySelector('button[aria-label="'+CSS.escape(stepLabel)+'"]');
+    (control?.disabled ? control.parentElement.querySelector('button:not(:disabled)') : control)?.focus({preventScroll:true});
+  } else if (active?.explore || ['volume','range','bodyMetric','bodyPeriod','wkPick','wkRange','exerciseMetric','exercisePoint','toggleWarm'].includes(active?.act)) {
     const selector = active.explore ? '[data-explore="'+CSS.escape(active.explore)+'"]'
-      : '[data-act="'+active.act+'"][data-v="'+CSS.escape(active.v)+'"]';
+      : 'button'+(active.act==='wkPick'?'.work-week':'')+'[data-act="'+active.act+'"][data-v="'+CSS.escape(active.v)+'"]';
     document.querySelector(selector)?.focus({ preventScroll: true });
   }
   document.title = TITLES[r] + ' · FORMA';
-  if (r !== lastRoute) { window.scrollTo(0, 0); lastRoute = r; }
+  if (!sameRoute) { window.scrollTo(0, 0); lastRoute = viewKey; }
 }
 
 // ---------- Akcje ----------
@@ -653,6 +713,15 @@ function saveSettings(patch) {
 }
 
 const ACTIONS = {
+  wkRange: el => {saveSettings({progressWeeks:Number(el.dataset.v)});st.ui.weekPick=null;st.ui.point=null;render();},
+  wkPick: el => {st.ui.weekPick=el.dataset.v;render();},
+  exerciseMetric: el => {saveSettings({exerciseMetric:el.dataset.v});st.ui.point=null;render();},
+  exercisePoint: el => {st.ui.point=el.dataset.v;render();},
+  toggleWarm: el => {
+    const name=el.dataset.ex, id=el.dataset.v, plans=workoutPlans() || {};
+    const plan=Object.hasOwn(plans,name)?plans[name]:{};
+    saveExerciseConfig(name,{setTypes:{...plan.setTypes,[id]:el.getAttribute('aria-pressed')!=='true'}});render();
+  },
   bodyMetric: el => { st.ui.bodyMetric = el.dataset.v; st.ui.bodyLimit = 20; render(); },
   bodyPeriod: el => { st.ui.bodyPeriod = el.dataset.v; st.ui.bodyLimit = 20; render(); },
   bodyMore: () => { st.ui.bodyLimit = (st.ui.bodyLimit || 20) + 30; render(); },
@@ -735,8 +804,8 @@ document.addEventListener('change', async e => {
   if (el.dataset.actChange === 'import' && el.files?.[0]) {
     const file = el.files[0];
     try {
-      const { table, profile } = await readXlsx(file);
-      S.saveCache({ mode: 'file', table, profile, fetchedAt: Date.now(), fileName: file.name });
+      const source = await readXlsx(file);
+      S.saveCache({ mode: 'file', ...source, fetchedAt: Date.now(), fileName: file.name });
       fromCache(); prepare();
       st.ui.msg = { ok: true, text: `Wczytano ${st.ms.length} pomiarów z pliku ${file.name}.` };
     } catch (err) {
@@ -781,6 +850,18 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
 
 // ---------- Hasło ----------
 document.addEventListener('submit', async e => {
+  const plan=e.target.closest('form[data-form="exercisePlan"]');
+  if(plan) {
+    e.preventDefault();
+    const {sets,reps,step,group}=plan.elements;
+    if (!!sets.value !== !!reps.value) {
+      const missing=sets.value?reps:sets;
+      missing.setCustomValidity('Podaj liczbę serii i powtórzeń albo pozostaw oba pola puste.');
+      missing.reportValidity();missing.setCustomValidity('');return;
+    }
+    saveExerciseConfig(plan.dataset.ex,{sets:Number(sets.value),reps:Number(reps.value),step:Number(step.value),group:group.value});
+    render();return;
+  }
   const dates = e.target.closest('form[data-form="measureDates"]');
   if (dates) {
     e.preventDefault();

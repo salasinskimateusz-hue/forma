@@ -1,4 +1,4 @@
-/* FORMA — kolory i wymiary z mockupu „Waga S400” (Material 3, akcent niebieski). */
+/* FORMA — wspólna paleta pomiarów i treningów. */
 :root, [data-theme="light"] {
   --bg: #F8F9FC; --c1: #EDF0F5; --c2: #DFE3EA;
   --on: #191C20; --onv: #43474E; --outline: #73777F; --ov: #C3C7CF; --div: #DFE3EA;
@@ -310,3 +310,92 @@ dialog::backdrop { background: rgb(0 0 0 / .4); }
 .measurement-dates input { min-width: 0; width: 100%; min-height: 40px; padding: 4px 6px; border: 1px solid var(--ov); border-radius: 6px; background: var(--bg); }
 .measurement-dates button { background: var(--sec); color: var(--onSec); }
 .measurement-empty { margin: 24px 0; color: var(--onv); }
+
+/* Postęp i szczegóły ćwiczeń */
+.work-screen { display:grid; gap:14px; min-width:0; font-variant-numeric:tabular-nums; }
+.work-screen > *, .work-card > * { min-width:0; }
+[data-screen="postep"] .title, .exercise-title { font-size:clamp(26px,7vw,32px); line-height:1.13; font-weight:650; letter-spacing:-.03em; overflow-wrap:anywhere; }
+.work-back { flex:1; display:flex; align-items:center; gap:4px; min-height:44px; color:var(--pri); font-weight:550; }
+.work-subtitle, .work-caption { color:var(--onv); font-size:.88rem; line-height:1.45; }
+.work-card { border-radius:20px; background:var(--c1); padding:18px; }
+.work-card h2 { font-size:1.02rem; line-height:1.4; font-weight:620; }
+.work-heading, .work-hero, .work-option, .exercise-number { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.work-heading > span { color:var(--onv); font-size:.8rem; }
+.work-option { min-height:44px; font-size:.9rem; color:var(--pri); font-weight:550; }
+.work-option svg { flex:none; }
+.work-hero strong, .exercise-number strong { display:block; font-size:clamp(1.8rem,8vw,2.25rem); font-weight:620; letter-spacing:-.045em; line-height:1.24; margin-top:4px; }
+.work-tag { border-radius:99px; padding:5px 10px; background:var(--sec); color:var(--onSec); font-weight:620; }
+.work-note, .work-empty { font-size:.81rem; line-height:1.5; color:var(--onv); margin-top:6px; }
+.work-empty { padding-block:8px; }
+.work-screen > .work-note { margin:0; }
+.work-segments { display:flex; padding:3px; border:1px solid var(--ov); border-radius:14px; gap:2px; }
+.work-segments button { flex:1; border:0; color:var(--onv); background:transparent; min-height:44px; border-radius:10px; font-size:.875rem; font-weight:550; }
+.work-segments button[aria-pressed=true], .exercise-chips a[aria-current] { background:var(--sec); color:var(--onSec); }
+.work-readout { display:flex; align-items:center; justify-content:space-between; gap:4px; padding:3px; border-radius:10px; background:var(--c2); margin:14px 0 8px; font-size:.79rem; text-align:center; }
+.work-readout span { display:block; margin-top:2px; color:var(--onv); }
+.week-step { width:44px; height:44px; display:grid; place-items:center; border:0; border-radius:8px; background:transparent; color:var(--pri); }
+.week-step:disabled { opacity:.32; cursor:default; }
+.weeks-scroll, .exercise-chips { overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:thin; scrollbar-color:var(--ov) transparent; }
+.work-bars { display:flex; position:relative; width:100%; isolation:isolate; }
+.work-week { display:flex; min-width:0; position:relative; height:150px; flex:1 0 0; align-items:stretch; flex-direction:column; padding:0; border:0; background:transparent; color:var(--onv); }
+.work-week small { position:absolute; top:124px; left:50%; transform:translateX(-50%); line-height:26px; font-size:.71rem; }
+.work-week:first-of-type small { left:0; transform:none; }
+.work-week:last-of-type small { left:auto; right:0; transform:none; }
+.work-column { height:124px; display:flex; justify-content:center; align-items:end; border-bottom:1px solid var(--ov); }
+.work-column i { width:52%; max-width:32px; border-radius:5px 5px 0 0; background:var(--outline); }
+.work-week.current .work-column i { background:var(--band); }
+.work-week[aria-pressed=true] .work-column i { background:var(--pri); }
+.work-week[aria-pressed=true] small { font-weight:700; color:var(--pri); text-decoration:underline; text-underline-offset:2px; }
+.weekly-mean { position:absolute; z-index:1; pointer-events:none; left:0; right:0; border-top:1.5px dashed var(--onv); }
+.work-card details { border-top:1px solid var(--div); margin-top:10px; padding-top:2px; }
+.work-card summary { cursor:pointer; padding:12px 0; min-height:44px; font-size:.84rem; color:var(--pri); font-weight:550; }
+.record-row { display:flex; align-items:center; gap:10px; padding:12px 0; border-bottom:1px solid var(--div); }
+.pr-mark, .pr-text { color:var(--pri); font-size:.72rem; font-weight:700; }
+.pr-mark { padding:5px; border-radius:7px; background:var(--sec); color:var(--onSec); }
+.record-name { flex:1; min-width:0; overflow-wrap:anywhere; }
+.record-name b, .record-value b { display:block; font-size:.9rem; }
+.record-row small, .work-record small, .kv small { display:block; color:var(--onv); font-size:.76rem; margin-top:3px; }
+.record-value { text-align:right; }
+.exercise-entry { margin-top:4px; }
+.muscle-bars { display:grid; gap:12px; margin:18px 0 8px; }
+.muscle-row { display:grid; grid-template-columns:4.5rem 1fr 2rem; align-items:center; gap:8px; font-size:.86rem; }
+.muscle-row strong { text-align:end; }
+.muscle-track { height:14px; background:var(--c2); border-radius:8px; overflow:hidden; position:relative; }
+.muscle-track i { position:absolute; inset-block:0; background:var(--sec); border-inline:1px dashed var(--outline); }
+.muscle-track b { position:absolute; height:6px; top:4px; border-radius:4px; background:var(--pri); }
+.muscle-row.below .muscle-track b { background:var(--onv); }
+.exercise-chips { display:flex; gap:6px; padding:3px 1px 5px; }
+.exercise-chips a { flex:none; display:inline-flex; align-items:center; max-width:78%; padding:6px 12px; min-height:44px; border-radius:20px; border:1px solid var(--ov); font-size:.85rem; overflow-wrap:anywhere; }
+.work-caption { margin-top:14px; }
+.exercise-number { flex-wrap:wrap; align-items:baseline; gap:4px; }
+.exercise-number span { font-size:.82rem; color:var(--onv); }
+.exercise-chart { display:block; width:100%; margin:8px 0; overflow:visible; }
+.exercise-chart text { font-size:11px; fill:var(--onv); }
+.exercise-chart .c-grid { stroke:var(--ov); stroke-width:1; fill:none; }
+.exercise-curve { fill:none; stroke:var(--pri); stroke-width:2.7; stroke-linejoin:round; }
+.exercise-chart circle { fill:var(--pri); }
+.exercise-chart .chosen { stroke:var(--pri); stroke-width:2.5; fill:var(--c1); }
+.exercise-chart rect { cursor:pointer; }
+.point-info { display:flex; align-items:center; justify-content:space-between; gap:4px; background:var(--c2); border-radius:12px; font-size:.84rem; }
+.point-info button { display:grid; place-items:center; width:44px; height:44px; border:0; border-radius:12px; color:var(--pri); background:transparent; }
+.point-info button:disabled { opacity:.32; cursor:default; }
+.plan-card { border:1px solid var(--band); }
+.next-value { display:block; font-size:1.38rem; margin-top:7px; color:var(--pri); }
+.plan-card form, .plan-card label { display:grid; gap:5px; }
+.plan-card form { gap:12px; }
+.plan-card label { font-size:.83rem; color:var(--onv); }
+.plan-card input, .plan-card select { border:1px solid var(--ov); border-radius:8px; background:var(--bg); width:100%; min-width:0; min-height:44px; padding:6px; }
+.plan-fields { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
+.work-records { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.work-record { padding:14px; background:var(--c1); border-radius:16px; }
+.work-record span { display:block; color:var(--onv); font-size:.8rem; }
+.work-record strong { display:block; margin-top:4px; font-size:1.15rem; overflow-wrap:anywhere; }
+.session-row { padding:12px 0; border-bottom:1px solid var(--div); }
+.set-chips { display:flex; flex-wrap:wrap; gap:5px; margin-top:7px; }
+.set-chips button { min-height:44px; padding:5px 10px; background:var(--c2); border:1px solid transparent; border-radius:10px; font-size:.83rem; }
+.set-chips .top-set { border-color:var(--band); color:var(--pri); }
+.set-chips .warm { border:1px dashed var(--outline); background:transparent; color:var(--onv); }
+@media(max-width:360px) {
+  .work-card { padding:14px; }
+  .record-row { gap:6px; }
+}

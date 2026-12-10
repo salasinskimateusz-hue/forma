@@ -154,12 +154,12 @@ function exerciseHistory(days, ui, start, end) {
       '<li><span>'+numDate(new Date(p.t))+'</span><strong>'+p.v+' powt.</strong></li>').join('')+'</ul></details>';
 }
 
-export function explore(raw, daily, ms, ui, start, end) {
+export function explore(raw, daily, ms, ui, start, end, bodyOnly=false) {
   const training=raw?.training || [];
   const all=measures(raw?.girths || [],daily);
   const inRange=value=>{ const date=calendarDate(value); return date && +date>=start && +date<=end; };
   const rows=all.filter(r=>inRange(r.date));
   const days=training.filter(d=>inRange(d.date));
-  return (training.length ? volumeCard(days,start,end,ui.bucket)+exerciseHistory(days,ui,start,end) : '')+
+  return (training.length && !bodyOnly ? volumeCard(days,start,end,ui.bucket)+exerciseHistory(days,ui,start,end) : '')+
     waistCard(all,start,end,training)+compositionCard(ms,start,end,ui)+bodyHistory(rows,ui,start,end);
 }

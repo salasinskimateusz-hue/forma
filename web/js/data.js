@@ -1,5 +1,5 @@
 // Źródła danych: arkusz Google (przez Apps Script), import pliku .xlsx, mapowanie kolumn na model pomiaru.
-import { parseNum, parseDate } from './util.js';
+import { dayKey, parseNum, parseDate } from './util.js';
 import { ageAt, xiaomiS400 } from './calc.js';
 
 // ---------- Mapowanie arkusza ----------
@@ -190,6 +190,30 @@ function sheetRows(xml, shared) {
   return Array.from(rows, x => x ?? []);
 }
 
+export function trainingFromRows(rows = []) {
+  const [header=[],...items]=rows;
+  const columns=['Date','Routine','Exercise','Weight','Reps','Note'].map(k=>header.indexOf(k));
+  const [date,routine,exercise,kg,reps,note]=columns;
+  if ([date,exercise,kg,reps].some(i=>i<0)) return [];
+  const days=new Map();
+  for (const row of items) {
+    const raw=row[date];
+    const d=parseDate(raw), name=String(row[exercise]||'').trim();
+    if (!d || !name) continue;
+    const key=/^\d{4}-\d{2}-\d{2}$/.test(raw)?raw:dayKey(d);
+    if (!days.has(key)) days.set(key,{date:key,sets:0,exercises:new Set(),routines:new Set(),lifts:Object.create(null)});
+    const entry=days.get(key);
+    entry.sets++;
+    entry.exercises.add(name);
+    if (row[routine]) entry.routines.add(String(row[routine]));
+    const weight=parseNum(row[kg]), count=parseNum(row[reps]);
+    if (weight!=null && weight>=0 && Number.isInteger(count) && count>0) {
+      (entry.lifts[name] ||= []).push([weight,count,row[note] || '']);
+    }
+  }
+  return [...days.values()].map(d=>({...d,exercises:[...d.exercises],routines:[...d.routines]}));
+}
+
 export async function readXlsx(file) {
   const get = await unzip(await file.arrayBuffer());
   const parse = s => new DOMParser().parseFromString(s, 'application/xml');
@@ -210,5 +234,5 @@ export async function readXlsx(file) {
   const pom = sheets['Pomiary'] || sheets[names[0]];
   const prof = sheets['Profil'] || [];
   if (!pom) throw new Error('nie znaleziono zakładki „Pomiary”');
-  return { table: pom, profile: prof };
+  return { table: pom, profile: prof, training: trainingFromRows(sheets['Serie GymRun']) };
 }

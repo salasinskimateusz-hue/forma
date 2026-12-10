@@ -1,5 +1,5 @@
 // Dane demonstracyjne odtwarzające mockup (ostatnie 30 dni + rok historii), liczone względem dzisiejszej daty.
-import { DAY } from './util.js';
+import { DAY, dayKey } from './util.js';
 
 // Ostatnie 30 dni: spadek, potem ok. 2 tygodnie plateau (stan „stagnacja” z mockupu).
 const TAIL = [93.6, 93.4, 93.7, 93.2, 93.1, 92.8, 92.5, 92.2, 92.0, 91.8, 91.6, 91.7, 91.5, 91.8, 91.6, 91.4, 91.7, 91.5, 91.6, 91.4, 91.7, 91.5, 91.6, 91.4, 91.3, 91.5, 91.4, 91.7, 91.7, 91.4];
@@ -86,6 +86,12 @@ export function demoData(scenario = 'normal', now = new Date()) {
 
   return {
     source: 'demo',
+    training: scenario === 'empty' ? [] : Array.from({length:32}, (_,i)=>{
+      const date=at((31-i)*3,12,0);
+      const lifts=i%2 ? {'Wiosłowanie hantlą':[[18,8],[20+Math.floor(i/6),6]],'Przysiad':[[40,10],[45+Math.floor(i/4),8]]} :
+        {'Wyciskanie na ławce':[[35,8],[40+Math.floor(i/4),6]],'Uginanie ramion':[[12,10],[12,8]]};
+      return {date:dayKey(date),sets:4,exercises:Object.keys(lifts),lifts};
+    }),
     measurements: ms,
     profiles: [{ name: 'Ja', heightCm: 182 }, { name: 'Profil 2', heightCm: 168 }],
     profile: { heightCm: 182, birthDate: null, sex: 'm', weightProfile: 1, method: 'bodycomp 0.4.2 (model 2-częstotliwościowy) — dane demonstracyjne', raw: [] },
