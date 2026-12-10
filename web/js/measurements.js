@@ -70,8 +70,7 @@ function measurementChart(points, target, label, unit, ordered) {
     const v=Math.round((low+i*step)*1000)/1000;
     ticks.push('<path class="measurement-grid" d="M'+left+' '+y(v)+'H'+right+'"/><text x="'+(left-10)+'" y="'+(y(v)+4)+'" text-anchor="end">'+whole(v)+'</text>');
   }
-  const gap = i => i>0 && daysBetween(points[i-1].date,points[i].date)>45;
-  const path=points.map((p,i)=>(i===0||gap(i)?'M':'L')+x(p,i).toFixed(2)+' '+y(p.value).toFixed(2)).join('');
+  const path=points.map((p,i)=>(i===0?'M':'L')+x(p,i).toFixed(2)+' '+y(p.value).toFixed(2)).join('');
   const dense=points.length>70;
   const dots=points.map((p,i)=>'<circle class="measurement-end'+(dense?' dense':'')+'" cx="'+x(p,i)+'" cy="'+y(p.value)+'" r="'+(dense?1.2:3.5)+'"><title>'+
     numDate(p.date)+(p.timed?' '+hm(p.date):'')+' · '+fmt(p.value)+' '+unit+'</title></circle>').join('');
@@ -93,7 +92,7 @@ function measurementChart(points, target, label, unit, ordered) {
     ticks.join('')+goal+'<path class="measurement-result" d="'+path+'"/>'+dots+axis+'</svg>'+
     '<figcaption><span class="m-key">Wynik'+(unit?' · '+unit:'')+'</span>'+
     (target!=null?'<span'+(goalVisible?' class="m-key goal-key"':'')+'>Cel · '+fmt(target)+' '+unit+(goalVisible?'':' (poza skalą)')+'</span>':'')+
-    (points.some((_,i)=>gap(i))?'<span>Przerwa w linii · ponad 45 dni bez pomiaru</span>':'')+'</figcaption></figure>';
+    '</figcaption></figure>';
 }
 
 export function measurementsView({rows, ui, now=new Date(), goalKg, weightUnit='kg', weightFactor=1, height}) {

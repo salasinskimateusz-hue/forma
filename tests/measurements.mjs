@@ -33,6 +33,11 @@ assert.equal((observations.match(/<time /g)||[]).length,4);
 assert.match(observations,/06:01/);
 assert.match(observations,/06:00/);
 assert.doesNotMatch(observations,/99,0/);
-const gap=measurementsView({rows:[{date:'2025-01-01',kg:70},{date:'2025-03-31',kg:73}],ui:{bodyPeriod:'all'},now});
-assert.match(gap,/class="measurement-result" d="M[^"]+M[^"]+"/);
-assert.doesNotMatch(gap,/class="measurement-gap"/);
+const sparse=[{date:'2024-02-01',arm:32},{date:'2024-04-04',arm:33},{date:'2025-03-31',arm:32.5}];
+for (const bodyAxis of ['time','order']) {
+  const chart=measurementsView({rows:sparse,ui:{bodyPeriod:'all',bodyMetric:'arm',bodyAxis},now});
+  const path=chart.match(/class="measurement-result" d="([^"]+)"/)[1];
+  assert.deepEqual(path.match(/[ML]/g),['M','L','L']);
+  assert.equal((chart.match(/class="measurement-end"/g)||[]).length,3);
+  assert.doesNotMatch(chart,/Przerwa w linii/);
+}

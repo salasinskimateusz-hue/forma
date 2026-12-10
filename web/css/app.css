@@ -290,8 +290,7 @@ dialog::backdrop { background: rgb(0 0 0 / .4); }
 .measurement-figure svg text { fill: var(--onv); font-variant-numeric: tabular-nums; }
 .measurement-surface { fill: var(--c1); }
 .measurement-grid { fill: none; stroke: var(--ov); stroke-width: .8; }
-.measurement-result, .measurement-gap { stroke: var(--pri); stroke-width: 3; fill: none; stroke-linejoin: round; stroke-linecap: round; }
-.measurement-gap { stroke-dasharray: 4 5; stroke-width: 2; }
+.measurement-result { stroke: var(--pri); stroke-width: 3; fill: none; stroke-linejoin: round; stroke-linecap: round; }
 .measurement-goal { stroke: var(--onv); stroke-width: 1.5; }
 .measurement-end { stroke: var(--pri); stroke-width: 3.8; fill: var(--c1); }
 .measurement-end.dense { stroke-width:.6; fill:var(--pri); }
@@ -299,7 +298,6 @@ dialog::backdrop { background: rgb(0 0 0 / .4); }
 .m-key { display: inline-flex; align-items: center; gap: 6px; }
 .m-key::before { content: ''; width: 14px; border-top: 4px solid var(--pri); border-radius: 1px; }
 .goal-key::before { border-top: 2px solid var(--onv); }
-.gap-key::before { border-top: 2px dashed var(--pri); }
 .measurement-summary { padding: 13px 15px; border: 1.5px solid var(--ov); border-radius: 10px; font-size: 16px; }
 .measurement-summary small { display: block; margin-top: 4px; color: var(--onv); font-size: 13px; }
 .measurements-table { border-collapse: collapse; width: 100%; margin-top: 18px; font-size: 14px; font-variant-numeric: tabular-nums; }
