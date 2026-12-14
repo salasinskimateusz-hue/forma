@@ -15,6 +15,7 @@ import { chart } from './charts.js';
 import { demoData } from './demo.js';
 import { parseTables, fetchSheet, fromScriptJson, readXlsx, tokenFromPassword, sha256hex } from './data.js';
 import * as S from './store.js';
+import {reviewCard, addButton, reviewDialog, manualPayload} from './review.js';
 
 const APP_VERSION = '0.1.0';
 const LB = 2.20462;
@@ -89,6 +90,8 @@ function applySnapshot(c) {
   st.raw.status = c.status;
   st.raw.training = c.training || [];
   st.raw.girths = c.girths || [];
+  st.raw.pending = c.pending || [];
+  st.raw.reviewVersion = c.reviewVersion;
 }
 function fromCache() {
   const c = S.loadCache();
@@ -171,7 +174,7 @@ function banners() {
     out.push(`<div class="banner err">${ICON.wifiOff()}<div><strong>Nie udało się odświeżyć danych</strong> (${esc(st.sync.error)}).${st.raw ? ' Pokazuję zapisane dane z ' + relDay(st.sync.at).toLowerCase() + ', ' + hm(st.sync.at) + '.' : ''}</div></div>`);
   }
   const last = st.ms.find(m => m.valid);
-  if (s.mode !== 'demo' && last && now - last.ts > 2 * DAY) {
+  if (s.mode !== 'demo' && last && !st.raw?.pending?.length && now - last.ts > 2 * DAY) {
     out.push(`<div class="banner soft">${ICON.info(20)}<div>Brak nowych pomiarów od ${daysBetween(last.ts, now)} dni. <a class="link-u" href="#/bramka">Sprawdź bramkę ESP32</a></div></div>`);
   }
   return out.join('');
@@ -242,6 +245,7 @@ function scrPulpit() {
   let body = banners();
   if (!configured()) return { header, body: body + setupCard() };
 
+  body += reviewSection();
   const mine = st.ms.filter(m => m.valid);
   const last = mine[0];
   if (!last) return { header, body: body + emptyState() + goalCard(null, now) };
@@ -322,7 +326,7 @@ function goalCard(last, now, stag) {
 // ---------- Historia ----------
 function scrHistoria() {
   const now = new Date();
-  const header = `<h1 class="title">Historia</h1>${settingsBtn()}`;
+  const header = `<h1 class="title">Historia</h1>${canReview()?addButton:''}${settingsBtn()}`;
   if (!configured()) return { header, body: banners() + setupCard() };
   const flagged = st.ms.filter(m => m.flags.length).length;
   const filt = st.ui.hist;
@@ -346,8 +350,8 @@ function scrHistoria() {
   };
   const prevDaily = m => [...st.daily].reverse().find(d => d.date < startOfDay(m.ts));
 
-  let body = `<div class="fchips">${chips}</div>
-    <p class="hint">Pomiary „niepełny pomiar” i „profil unknown” nie wchodzą do średnich ani prognozy.</p>`;
+  let body = reviewSection() + `<div class="fchips">${chips}</div>
+    <p class="hint">Pomiary oczekujące na potwierdzenie i wykluczone pozostają poza statystykami.</p>`;
   if (!groups.length) body += `<p class="muted pad16">${st.ms.length ? 'Brak pomiarów dla tego filtra w wybranym okresie.' : 'Brak pomiarów.'}</p>`;
   for (const g of groups) {
     body += `<h2 class="day-h">${dayLbl(new Date(g.k))}</h2><ul class="hlist">`;
@@ -357,6 +361,7 @@ function scrHistoria() {
       body += `<li>
         <div class="htime">${hm(m.ts)}</div>
         <div class="hmain">
+          ${m.id.endsWith('-manual')?'<span class="muted fs12">Dodano ręcznie</span>':''}
           <div class="hrow"><span class="hkg${m.valid ? '' : ' dim'}">${m.kg == null ? '—' : W(m.kg)} <span class="hunit">${U()}</span></span><span class="muted fs13">${delta}</span></div>
           ${m.flags.length ? `<div class="flags">${m.flags.map(x => `<span class="flag">${esc(x)}</span>`).join('')}</div>` : ''}
         </div>
@@ -473,11 +478,11 @@ function scrCwiczenie() {
 
 // ---------- Skład ciała ----------
 function scrPomiary() {
-  const header = `<h1 class="title">Pomiary ciała</h1>${settingsBtn()}`;
+  const header = `<h1 class="title">Pomiary ciała</h1>${canReview()?addButton:''}${settingsBtn()}`;
   if (!configured()) return { header, body: banners() + setupCard() };
   const bp = bodyProfile();
   const rows = measurementHistory(st.raw.girths || [], st.daily, st.ms, bp.heightCm);
-  let body = measurementsView({rows, ui:st.ui, goalKg:goal().goalKg, weightFactor:f(), weightUnit:U(), height:bp.heightCm});
+  let body = reviewSection() + measurementsView({rows, ui:st.ui, goalKg:goal().goalKg, weightFactor:f(), weightUnit:U(), height:bp.heightCm});
   const full = st.ms.find(m => m.valid && C.complete(m)) || st.ms.find(m => m.valid && m.z50);
   if (!full) {
     return { header, body };
@@ -555,6 +560,7 @@ function scrBramka() {
     <div><dt>Ostatnie ważenie</dt><dd>${lastAny ? relDay(lastAny.ts, now).toLowerCase() + ' ' + hm(lastAny.ts) : '—'}</dd></div>
     <div><dt>Ostatni pełny pomiar (BIA)</dt><dd>${lastFull ? relDay(lastFull.ts, now).toLowerCase() + ' ' + hm(lastFull.ts) : '—'}</dd></div>
     <div><dt>Pomiary w arkuszu</dt><dd>${st.ms.length}</dd></div>
+    ${canReview()?`<div><dt>Do potwierdzenia</dt><dd><a class="link-u" href="#/historia">${st.raw.pending.length}</a></dd></div>`:''}
     <div><dt>${s.mode === 'file' ? 'Plik wczytany' : 'Odczyt arkusza'}</dt><dd>${st.sync.at ? relDay(st.sync.at, now).toLowerCase() + ' ' + hm(st.sync.at) : '—'}${st.sync.error ? ' · błąd' : ''}</dd></div>
     <div><dt>Źródło</dt><dd>${s.mode === 'file' ? 'plik .xlsx' + (st.sync.fileName ? ' · ' + esc(st.sync.fileName) : '') : 'Apps Script'}</dd></div>
   </dl>`;
@@ -581,7 +587,7 @@ function scrUstawienia() {
       <span class="grow"><span class="fs16">${esc(p.name)}${i === 0 ? ' <span class="muted fs12 w500">· aktywny</span>' : ''}</span><span class="block muted fs14">${p.heightCm ? fmtInt(p.heightCm) + ' cm' : 'wzrost —'}${i === 0 ? (g.goalKg != null ? ' · cel ' + W(g.goalKg) + ' ' + U() : ' · bez celu') : ''}${i === 0 && st.raw?.profile?.weightProfile ? ' · profil wagi ' + st.raw.profile.weightProfile : ''}</span></span>
     </li>`).join('')}
   </ul>
-  <p class="note mx16">Pomiar trafia do profilu, którego numer zgadza się z ID pomiaru z wagi. Inne dostają „unknown”${unknown ? ` — <a class="link-u" href="#/historia">${unknown} do przypisania</a>` : ''}.</p>
+  <p class="note mx16">${canReview()?'Wyniki nierozpoznane przez S400 potwierdzisz na pulpicie. Osoby z dostępem do FORMY mogą również pomijać wyniki i dodawać pomiary ręcznie.':'Statystyki obejmują ważenia przypisane do aktywnego profilu.'}${unknown ? ` <a class="link-u" href="#/historia">Do przypisania w historii (${unknown})</a>` : ''}</p>
   <div class="divider"></div>`;
 
   const ro = st.settings.mode === 'demo';
@@ -722,7 +728,68 @@ function saveSettings(patch) {
   S.saveSettings(st.settings);
 }
 
+function canReview() {
+  return st.settings.mode==='script' && !!st.settings.token && st.raw?.reviewVersion===1;
+}
+let reviewNotice='', reviewBusy=false, reviewSession=null;
+function reviewSection() {
+  if (!canReview()) return '';
+  return (reviewNotice ? `<p role="status" class="review-notice fs14">${esc(reviewNotice)}</p>` : '') + reviewCard(st.raw.pending);
+}
+function openReview(action, id) {
+  if (!canReview() || reviewBusy) return;
+  const row=st.raw.pending.find(r=>r.id===id);
+  if (action!=='manual' && !row) return;
+  reviewSession={source:st.settings.sheetUrl,token:st.settings.token};
+  const dlg=$('#dlg');
+  dlg.innerHTML=reviewDialog(action,row);
+  dlg.setAttribute('aria-labelledby','review-title');
+  dlg.addEventListener('close',()=>{dlg.removeAttribute('aria-labelledby');reviewSession=null;},{once:true});
+  dlg.showModal();
+}
+async function submitReview(form) {
+  if (reviewBusy || !reviewSession) return;
+  const {source,token}=reviewSession;
+  const stillCurrent=()=>canReview() && st.settings.sheetUrl===source && st.settings.token===token;
+  const {action,id}=form.dataset;
+  const error=form.querySelector('[role=alert]');
+  const submit=form.querySelector('[type=submit]');
+  const text=submit.textContent;
+  error.hidden=true;
+  let request;
+  try {
+    if (!stillCurrent()) throw new Error('Zaloguj się ponownie.');
+    request=action==='manual' ? manualPayload(Object.fromEntries(new FormData(form))) : {action,id};
+    reviewBusy=true;
+    for (const field of form.elements) field.disabled=true;
+    submit.textContent='Zapisywanie…';
+    const result=await fetchSheet(source,token,request);
+    if (!stillCurrent()) return;
+    $('#dlg').close();
+    reviewNotice=result.duplicate?'Ten pomiar jest już zapisany.':({claim:'Przypisano pomiar do Twojej historii.',dismiss:'Pominięto pomiar. Nie wpłynie na statystyki.',manual:'Dodano pomiar do historii.'})[action];
+    if (id) st.raw.pending=st.raw.pending.filter(r=>r.id!==id);
+    await loadData();
+    if (st.sync.error) { reviewNotice+=' Odśwież dane, aby zobaczyć aktualny stan.'; render(); }
+    setTimeout(()=>{reviewNotice='';document.querySelector('.review-notice')?.remove();},9000);
+  } catch (e) {
+    const labels={STALE:'Ten pomiar rozpatrzono już na innym urządzeniu.',PENDING:'Ten wynik czeka na potwierdzenie. Wybierz go na pulpicie.',BUSY:'Zapis trwa na innym urządzeniu. Spróbuj ponownie.',INVALID:'Sprawdź datę, masę i dodatkowe odczyty.',CONFLICT:'Dane tego pomiaru różnią się od zapisu. Sprawdź historię.'};
+    error.textContent=labels[e.code] || (request?'Nie udało się potwierdzić zapisu. Odśwież historię przed ponowieniem.':e.message);
+    error.hidden=false;
+    if (['DENIED','LOCKED','STALE'].includes(e.code)) {
+      $('#dlg').close(); await loadData();
+    }
+  } finally {
+    reviewBusy=false;
+    for (const field of form.elements) field.disabled=false;
+    submit.textContent=text;
+  }
+}
+$('#dlg').addEventListener('cancel',e=>{if(reviewBusy)e.preventDefault();});
 const ACTIONS = {
+  claim: el=>openReview('claim',el.dataset.id),
+  dismiss: el=>openReview('dismiss',el.dataset.id),
+  manual: ()=>openReview('manual'),
+  cancelReview: ()=>{if(!reviewBusy)$('#dlg').close();},
   wkRange: el => {saveSettings({progressWeeks:Number(el.dataset.v)});st.ui.weekPick=null;st.ui.point=null;render();},
   wkPick: el => {st.ui.weekPick=el.dataset.v;render();},
   exerciseMetric: el => {saveSettings({exerciseMetric:el.dataset.v});st.ui.point=null;render();},
@@ -885,7 +952,7 @@ function schedule() {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
   const s = st.settings;
-  if (s.mode === 'script' && (!st.sync.at || Date.now() - st.sync.at > (Number(s.refreshMin) || 15) * 60000)) loadData();
+  if (s.mode === 'script' && !reviewBusy && (!st.sync.at || Date.now() - st.sync.at > 60000)) loadData();
   else renderAfterRefresh();
 });
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', renderAfterRefresh);
@@ -896,6 +963,11 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
 
 // ---------- Hasło ----------
 document.addEventListener('submit', async e => {
+  if (e.target.matches('form[data-form="review"]')) {
+    e.preventDefault();
+    await submitReview(e.target);
+    return;
+  }
   const plan=e.target.closest('form[data-form="exercisePlan"]');
   if(plan) {
     e.preventDefault();

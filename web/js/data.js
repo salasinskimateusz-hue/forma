@@ -97,11 +97,11 @@ export function parseTables(table, profileRows, opts = {}) {
 
 // ---------- Apps Script (Odczyt.gs) ----------
 
-export async function fetchSheet(url, token) {
+export async function fetchSheet(url, token, request = {action:'read'}) {
   const u = new URL(url.trim());
   if (u.origin !== 'https://script.google.com' || !/^\/macros\/s\/[\w-]+\/exec$/.test(u.pathname) || u.search || u.hash) throw new Error('niepoprawny adres Apps Script');
   let res;
-  try { res = await fetch(u, { method: 'POST', body: JSON.stringify({ action: 'read', token: token.trim() }), redirect: 'follow', cache: 'no-store' }); }
+  try { res = await fetch(u, { method: 'POST', body: JSON.stringify({ ...request, token: token.trim() }), redirect: 'follow', cache: 'no-store' }); }
   catch { throw new Error('brak połączenia z Apps Script'); }
   if (!res.ok) throw new Error('HTTP ' + res.status);
   let j;
@@ -118,7 +118,10 @@ export async function fetchSheet(url, token) {
 
 /** Odpowiedź Odczyt.gs → tabele jak w arkuszu. */
 export function fromScriptJson(j) {
-  return { table: [j.pomiary.headers, ...j.pomiary.rows], profile: j.profil || [], status: j.status || null, training: j.training || [], girths: j.girths || [] };
+  const pending = Array.isArray(j.pending) ? j.pending.filter(r => r && /^s400-0-\d{10}-\d{1,4}$/.test(r.id)
+    && typeof r.kg === 'number' && r.kg > 0 && r.kg <= 150 && Number.isFinite(Date.parse(r.at))) : [];
+  return { table: [j.pomiary.headers, ...j.pomiary.rows], profile: j.profil || [], status: j.status || null,
+    training: j.training || [], girths: j.girths || [], reviewVersion:j.reviewVersion, pending };
 }
 
 /** Hasło → token wysyłany do Odczyt.gs. Skrypt trzyma tylko SHA-256 tego tokenu. */

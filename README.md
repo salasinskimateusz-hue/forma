@@ -31,8 +31,21 @@ Adres wdrożenia jest wpisany w `web/js/store.js` (`SHEET_URL`). Bez hasła skry
    Adres `…/exec` się nie zmienia, więc ESP32 dalej zapisuje bez zmian.
 
 Aplikacja wysyła `SHA-256('forma:' + hasło)`, a skrypt trzyma tylko skrót tej wartości. Po 30 błędnych
-próbach w ciągu godziny kolejne nieprawidłowe próby otrzymują komunikat o blokadzie. Hasło pozwala tylko czytać arkusz; zapis z ESP32
-ma osobny token.
+próbach w ciągu godziny kolejne nieprawidłowe próby otrzymują komunikat o blokadzie.
+Od wersji 8 prywatnego skryptu osoby z dostępem do aplikacji mogą odczytywać dane, przypisywać
+lub pomijać oczekujące pomiary i dodawać wpisy ręczne. ESP32 używa oddzielnego tokenu.
+
+### Potwierdzanie pomiarów
+
+Od wersji s400-4 bramka przekazuje pomiary profilu 0 do osobnej zakładki „Do potwierdzenia”.
+Oczekujące wpisy nie zasilają wykresów. Po wybraniu „To mój pomiar” i potwierdzeniu wpis trafia
+do zakładki „Pomiary” z pierwotną datą, godziną i dostępnymi odczytami. „Pomiń” pozostawia
+wpis poza historią. Decyzje dotyczą wszystkich urządzeń. Profil 1 trafia bezpośrednio do historii.
+
+W zakładkach Historia i Pomiary wybierz „+ Dodaj”, aby uzupełnić brak z pamięci wagi.
+Wpisz czas w Polsce i masę w kg. Tętno i impedancje można zostawić puste. Identyczną masę
+w tej samej minucie system traktuje przy ręcznym wpisie jako jeden pomiar. Zapis wymaga internetu.
+Starsze wdrożenia bez pola reviewVersion nadal działają w trybie odczytu.
 
 ## Co aplikacja liczy
 

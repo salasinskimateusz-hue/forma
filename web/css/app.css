@@ -428,3 +428,27 @@ dialog::backdrop { background: rgb(0 0 0 / .4); }
   .work-card { padding:14px; }
   .record-row { gap:6px; }
 }
+
+/* Potwierdzanie profilu 0 i uzupełnianie braków */
+.main.flush .review-card, .main.flush .review-notice { margin: 0 16px 16px; }
+.review-card { border: 1px solid var(--pri); }
+.review-card h2 { color: var(--pri); margin: 0 0 6px; }
+.review-card p, .review-dlg p { line-height: 1.45; }
+.review-item { display: grid; gap: 7px; padding-top: 14px; }
+.review-weight { font-weight: 500; font-size: 30px; font-variant-numeric: tabular-nums; }
+.review-weight small { color: var(--onv); font-size: 16px; }
+.review-card .btn { flex: 1 1 auto; padding: 0 14px; min-height: 44px; }
+.review-card summary, .review-dlg summary { color: var(--pri); padding: 14px 0 6px; cursor: pointer; }
+.review-notice { padding: 12px 16px; border-radius: 12px; color: var(--pri); background: var(--c1); }
+.review-date { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 10px; }
+.review-dlg .field, .review-dlg input { min-width: 0; }
+.review-dlg .field input { padding: 0 9px; }
+.review-dlg details .field { margin-top: 12px; }
+.review-dlg [role="alert"] { color: var(--err, var(--pri)); }
+.review-dlg .btn, .review-dlg button { min-height: 44px; }
+@media (max-width: 380px) {
+  .review-dlg { padding: 18px; }
+  .review-date { grid-template-columns: 1fr; }
+  .top:has([data-act="manual"]) .title { font-size: 18px; }
+  .top [data-act="manual"] { padding-inline: 5px; }
+}
